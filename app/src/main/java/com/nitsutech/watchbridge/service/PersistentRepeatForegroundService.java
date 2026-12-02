@@ -6,6 +6,7 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.os.IBinder;
+import android.os.PowerManager;
 
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
@@ -14,8 +15,12 @@ import androidx.core.content.ContextCompat;
 import com.nitsutech.watchbridge.R;
 import com.nitsutech.watchbridge.WatchBridgeApp;
 import com.nitsutech.watchbridge.data.AppDatabase;
+import com.nitsutech.watchbridge.data.AppRuleEntity;
 import com.nitsutech.watchbridge.data.ChatMessageEntity;
 import com.nitsutech.watchbridge.data.PrefsManager;
+import com.nitsutech.watchbridge.data.SenderRuleEntity;
+import com.nitsutech.watchbridge.engine.CooldownTracker;
+import com.nitsutech.watchbridge.engine.RuleEvaluator;
 import com.nitsutech.watchbridge.receiver.ProxyActionReceiver;
 import com.nitsutech.watchbridge.ui.MainActivity;
 import com.nitsutech.watchbridge.wear.WearDataLayerManager;
@@ -90,6 +95,39 @@ public class PersistentRepeatForegroundService extends Service {
 
     public static boolean isConversationRepeating(String conversationKey) {
         return conversationKey != null && SESSIONS.containsKey(conversationKey);
+    }
+
+    /**
+     * Updates the displayed content of an already-repeating session without resetting
+     * its attempt counter, max-repeat duration timer, or tick schedule (e.g. during cooldown).
+     */
+    public static void updateActiveSessionContent(String convKey, String sender, String text,
+                                                  boolean hasVoice, String mediaB64) {
+        if (convKey == null) return;
+        ActiveSession existing = SESSIONS.get(convKey);
+        if (existing != null) {
+            if (sender != null) existing.senderName = sender;
+            if (text != null) existing.latestText = text;
+            existing.hasVoiceNote = hasVoice;
+            if (mediaB64 != null) existing.mediaBase64 = mediaB64;
+        }
+    }
+
+    public static void resetSessionTimingForNewAlert(ActiveSession session, String sender, String text,
+                                                     int repeatSec, int soundMode, int hapticPattern,
+                                                     boolean hasVoice, String mediaB64,
+                                                     boolean disableEscalation, long nowMs) {
+        if (session == null) return;
+        session.senderName = sender;
+        session.latestText = text;
+        session.repeatIntervalSec = Math.max(3, repeatSec);
+        session.phoneSoundMode = soundMode;
+        session.hapticPattern = hapticPattern;
+        session.hasVoiceNote = hasVoice;
+        session.mediaBase64 = mediaB64;
+        session.disableEscalation = disableEscalation;
+        session.startedAtMs = nowMs;
+        session.attemptCount = 1;
     }
 
     public static void startRepeatForeground(Context context) {
@@ -178,6 +216,45 @@ public class PersistentRepeatForegroundService extends Service {
         broadcastAndSync(context);
     }
 
+    public static void stopSessionsSilencedByDnd(Context context) {
+        if (SESSIONS.isEmpty()) return;
+        final Context appCtx = context.getApplicationContext();
+        AppDatabase db = AppDatabase.getInstance(appCtx);
+        db.executor().execute(() -> {
+            if (SESSIONS.isEmpty()) return;
+            PrefsManager prefs = new PrefsManager(appCtx);
+            List<SenderRuleEntity> senderRules = db.senderRuleDao().getAllSync();
+            long nowMs = System.currentTimeMillis();
+            boolean changed = false;
+            for (ActiveSession s : SESSIONS.values()) {
+                AppRuleEntity appRule = db.appRuleDao().getByPackageSync(s.packageName);
+                if (RuleEvaluator.isSessionSilencedByDnd(
+                        appCtx, s.conversationKey, s.packageName, s.senderName,
+                        s.conversationTitle, s.latestText, s.isGroup, s.isCall,
+                        appRule, senderRules, prefs, nowMs)) {
+                    ActiveSession removed = SESSIONS.remove(s.conversationKey);
+                    if (removed != null && removed.future != null) {
+                        removed.future.cancel(false);
+                    }
+                    ProxyNotificationHelper.cancelNotificationForChat(appCtx, s.conversationKey);
+                    changed = true;
+                }
+            }
+            if (changed) {
+                PersistentRepeatForegroundService inst = activeInstance;
+                if (inst != null) {
+                    if (SESSIONS.isEmpty()) {
+                        inst.stopForeground(STOP_FOREGROUND_REMOVE);
+                        inst.stopSelf();
+                    } else {
+                        inst.updatePersistentNotification();
+                    }
+                }
+                broadcastAndSync(appCtx);
+            }
+        });
+    }
+
     private static void broadcastAndSync(Context context) {
         BridgeWidgetUpdater.updateAllWidgets(context);
         WearDataLayerManager.syncStateAsync(context);
@@ -253,11 +330,27 @@ public class PersistentRepeatForegroundService extends Service {
 
         ActiveSession existing = SESSIONS.get(key);
         if (existing != null) {
-            existing.senderName = intent.getStringExtra(EXTRA_SENDER);
-            existing.latestText = intent.getStringExtra(EXTRA_TEXT);
-            existing.hasVoiceNote = intent.getBooleanExtra(EXTRA_HAS_VOICE, false);
-            existing.mediaBase64 = intent.getStringExtra(EXTRA_MEDIA_B64);
-            existing.disableEscalation = intent.getBooleanExtra(EXTRA_NO_ESCALATION, false);
+            if (existing.future != null) {
+                existing.future.cancel(false);
+            }
+            resetSessionTimingForNewAlert(
+                    existing,
+                    intent.getStringExtra(EXTRA_SENDER),
+                    intent.getStringExtra(EXTRA_TEXT),
+                    intent.getIntExtra(EXTRA_REPEAT_SEC, existing.repeatIntervalSec),
+                    intent.getIntExtra(EXTRA_SOUND_MODE, existing.phoneSoundMode),
+                    intent.getIntExtra(EXTRA_HAPTIC_PATTERN, existing.hapticPattern),
+                    intent.getBooleanExtra(EXTRA_HAS_VOICE, false),
+                    intent.getStringExtra(EXTRA_MEDIA_B64),
+                    intent.getBooleanExtra(EXTRA_NO_ESCALATION, false),
+                    System.currentTimeMillis()
+            );
+            existing.future = scheduler.scheduleWithFixedDelay(
+                    () -> executeRepeatTick(existing),
+                    existing.repeatIntervalSec,
+                    existing.repeatIntervalSec,
+                    TimeUnit.SECONDS
+            );
             return;
         }
 
@@ -288,14 +381,52 @@ public class PersistentRepeatForegroundService extends Service {
         SESSIONS.put(key, session);
     }
 
+    public static int computeEscalationLevel(int attemptCount, int escalateAt, boolean progressive) {
+        if (!progressive) return 1;
+        int safeThreshold = Math.max(2, escalateAt);
+        return attemptCount >= safeThreshold ? 3 : Math.min(2, Math.max(1, attemptCount));
+    }
+
     private void executeRepeatTick(ActiveSession session) {
+        PowerManager.WakeLock wl = null;
+        try {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            if (pm != null) {
+                wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WatchBridge:RepeatTick");
+                wl.acquire(4_000L);
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            executeRepeatTickInternal(session);
+        } finally {
+            if (wl != null && wl.isHeld()) {
+                try {
+                    wl.release();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    private void executeRepeatTickInternal(ActiveSession session) {
         PrefsManager prefs = new PrefsManager(this);
+        AppDatabase db = AppDatabase.getInstance(this);
+        long nowMs = System.currentTimeMillis();
+        AppRuleEntity appRule = db.appRuleDao().getByPackageSync(session.packageName);
+        List<SenderRuleEntity> senderRules = db.senderRuleDao().getAllSync();
+        boolean silencedByDnd = RuleEvaluator.isSessionSilencedByDnd(
+                this, session.conversationKey, session.packageName, session.senderName,
+                session.conversationTitle, session.latestText, session.isGroup, session.isCall,
+                appRule, senderRules, prefs, nowMs);
+        if (silencedByDnd) {
+            stopChatSession(this, session.conversationKey);
+            return;
+        }
 
         // Stop if Repeat mode was turned off (unless repeating in all modes is enabled, or call/test)
-        boolean afterHoursMutedApp = prefs.getActiveProfile() == PrefsManager.PROFILE_AFTER_HOURS
-                && prefs.isPackageMutedInAfterHours(session.packageName);
         boolean repeatAllowed = prefs.isRepeatMode()
-                || (prefs.isRepeatInAllModesEnabled() && !afterHoursMutedApp)
+                || prefs.isRepeatInAllModesEnabled()
                 || session.isCall
                 || session.conversationKey.startsWith("test|");
         if (!repeatAllowed) {
@@ -322,12 +453,9 @@ public class PersistentRepeatForegroundService extends Service {
         session.attemptCount++;
         boolean progressive = !session.disableEscalation && prefs.isProgressiveEscalationEnabled();
         int escalateAt = prefs.getEscalationAttemptThreshold();
-        int escalationLevel = progressive
-                ? (session.attemptCount >= escalateAt ? 3 : session.attemptCount)
-                : 1;
+        int escalationLevel = computeEscalationLevel(session.attemptCount, escalateAt, progressive);
         boolean escalated = escalationLevel >= 3;
 
-        AppDatabase db = AppDatabase.getInstance(this);
         List<ChatMessageEntity> thread = db.chatMessageDao().getActiveThreadSync(session.conversationKey);
         if (thread == null || thread.isEmpty()) {
             // Synthesize thread entry if cleared or test alert
@@ -395,7 +523,8 @@ public class PersistentRepeatForegroundService extends Service {
         if (lastItem.canReply) {
             tick.quickReplies = java.util.Arrays.asList(prefs.getQuickRepliesForPackage(session.packageName));
         }
-        WearDataLayerManager.sendAlertTickAsync(this, tick);
+        WearDataLayerManager.sendAlertTickBlocking(this, tick);
+        CooldownTracker.recordAlertDispatched(session.conversationKey, System.currentTimeMillis());
 
         updatePersistentNotification();
         notifyStateChanged();

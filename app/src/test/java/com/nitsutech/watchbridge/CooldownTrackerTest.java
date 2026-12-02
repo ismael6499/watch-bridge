@@ -2,11 +2,13 @@ package com.nitsutech.watchbridge;
 
 import com.nitsutech.watchbridge.data.AppDatabase;
 import com.nitsutech.watchbridge.data.AppRuleEntity;
+import com.nitsutech.watchbridge.data.PrefsManager;
 import com.nitsutech.watchbridge.data.SenderRuleEntity;
 import com.nitsutech.watchbridge.engine.CooldownTracker;
 import com.nitsutech.watchbridge.engine.NotificationParser;
 import com.nitsutech.watchbridge.engine.RuleEvaluator;
 import com.nitsutech.watchbridge.receiver.ScheduleAndTimerReceiver;
+import com.nitsutech.watchbridge.service.PersistentRepeatForegroundService;
 
 import org.junit.Test;
 
@@ -110,5 +112,116 @@ public class CooldownTrackerTest {
         assertEquals(1, NotificationParser.parseExpectedPhotoCount("📷 Photo"));
         assertEquals(1, NotificationParser.parseExpectedPhotoCount("Foto"));
         assertEquals(0, NotificationParser.parseExpectedPhotoCount("Hola todo bien"));
+    }
+
+    @Test
+    public void silentChannelSoundUriDetectionHandlesEmptyAndSilentStrings() {
+        assertTrue(NotificationParser.isSoundUriStringSilent(null));
+        assertTrue(NotificationParser.isSoundUriStringSilent(""));
+        assertTrue(NotificationParser.isSoundUriStringSilent("   "));
+        assertTrue(NotificationParser.isSoundUriStringSilent("Silent"));
+        assertTrue(NotificationParser.isSoundUriStringSilent("null"));
+        assertFalse(NotificationParser.isSoundUriStringSilent("content://settings/system/notification_sound"));
+    }
+
+    @Test
+    public void escalationLevelRespectsConfiguredAttemptThreshold() {
+        // Threshold = 5 -> attempts 1..4 stay below level 3; escalates only at attempt 5+
+        assertEquals(1, PersistentRepeatForegroundService.computeEscalationLevel(1, 5, true));
+        assertEquals(2, PersistentRepeatForegroundService.computeEscalationLevel(2, 5, true));
+        assertEquals(2, PersistentRepeatForegroundService.computeEscalationLevel(3, 5, true));
+        assertEquals(2, PersistentRepeatForegroundService.computeEscalationLevel(4, 5, true));
+        assertEquals(3, PersistentRepeatForegroundService.computeEscalationLevel(5, 5, true));
+        assertEquals(3, PersistentRepeatForegroundService.computeEscalationLevel(6, 5, true));
+
+        // Threshold = 3 -> escalates at attempt 3
+        assertEquals(2, PersistentRepeatForegroundService.computeEscalationLevel(2, 3, true));
+        assertEquals(3, PersistentRepeatForegroundService.computeEscalationLevel(3, 3, true));
+
+        // Progressive escalation disabled -> always level 1
+        assertEquals(1, PersistentRepeatForegroundService.computeEscalationLevel(5, 5, false));
+    }
+
+    @Test
+    public void perChatTypeSilentScheduleEvaluatesDirectAndGroupIndependently() {
+        AppRuleEntity app = new AppRuleEntity(
+                AppDatabase.PKG_WHATSAPP, "WhatsApp", true,
+                true, true, 12, 0,
+                true, false, 20, 0,
+                1, 0
+        );
+        // Only Groups silenced 24h; 1-on-1 Direct stays loud
+        app.silentWatchMode = 0;
+        app.groupSilentWatchMode = 1;
+        assertFalse(RuleEvaluator.shouldSilenceOnWatch(app, null, false, false, false, false, 1_000L));
+        assertTrue(RuleEvaluator.shouldSilenceOnWatch(app, null, true, false, false, false, 1_000L));
+
+        // Only 1-on-1 Direct silenced 24h; Groups stay loud
+        app.silentWatchMode = 1;
+        app.groupSilentWatchMode = 0;
+        assertTrue(RuleEvaluator.shouldSilenceOnWatch(app, null, false, false, false, false, 1_000L));
+        assertFalse(RuleEvaluator.shouldSilenceOnWatch(app, null, true, false, false, false, 1_000L));
+    }
+
+    @Test
+    public void afterHoursSupportsPerAppTypeAndCustomSchedules() {
+        PrefsManager.AfterHoursAppRule rule = new PrefsManager.AfterHoursAppRule();
+        rule.directMuted = true;
+        rule.groupMuted = false; // Only 1-on-1 muted
+
+        // Tuesday 19:00 -> inside global 18:00-09:00 window
+        Calendar cal = Calendar.getInstance();
+        cal.set(2026, Calendar.DECEMBER, 1, 19, 0, 0);
+        long t1900 = cal.getTimeInMillis();
+
+        assertTrue(ScheduleAndTimerReceiver.isAfterHoursRuleActiveNow(
+                rule, false, false, true, 18, 0, 9, 0, true, t1900));
+        assertFalse(ScheduleAndTimerReceiver.isAfterHoursRuleActiveNow(
+                rule, true, false, true, 18, 0, 9, 0, true, t1900));
+
+        // Custom schedule on Groups: 20:00-08:00 all days -> false at 19:00 even if manual After-Hours is ON
+        rule.groupMuted = true;
+        rule.groupCustomSchedule = true;
+        rule.groupStartHour = 20;
+        rule.groupStartMin = 0;
+        rule.groupEndHour = 8;
+        rule.groupEndMin = 0;
+        rule.groupDaysMask = ScheduleAndTimerReceiver.DAYS_ALL;
+        assertFalse(ScheduleAndTimerReceiver.isAfterHoursRuleActiveNow(
+                rule, true, true, true, 18, 0, 9, 0, true, t1900));
+
+        // Tuesday 21:00 -> custom group schedule is now active
+        cal.set(Calendar.HOUR_OF_DAY, 21);
+        long t2100 = cal.getTimeInMillis();
+        assertTrue(ScheduleAndTimerReceiver.isAfterHoursRuleActiveNow(
+                rule, true, false, true, 18, 0, 9, 0, true, t2100));
+    }
+
+    @Test
+    public void newAlertResetsEscalationAttemptAndDurationCapWhileCooldownAnchorsToVibration() {
+        CooldownTracker.clearAll();
+        String key = "com.whatsapp|grp|team-chat";
+
+        PersistentRepeatForegroundService.ActiveSession session =
+                new PersistentRepeatForegroundService.ActiveSession();
+        session.conversationKey = key;
+        session.senderName = "Alice";
+        session.latestText = "Msg 1";
+        session.startedAtMs = 10_000L;
+        session.attemptCount = 4;
+        session.repeatIntervalSec = 15;
+
+        // Simulate repeat tick vibrating watch at t=40_000L -> cooldown anchors to 40_000L
+        CooldownTracker.recordAlertDispatched(key, 40_000L);
+        assertTrue(CooldownTracker.isInCooldown(key, 10, 48_000L));
+        assertFalse(CooldownTracker.isInCooldown(key, 10, 50_000L));
+
+        // New message outside cooldown at t=52_000L resets attemptCount to 1 and startedAtMs to 52_000L
+        PersistentRepeatForegroundService.resetSessionTimingForNewAlert(
+                session, "Bob", "Msg 2", 15, 1, 0, false, "", false, 52_000L);
+        assertEquals(1, session.attemptCount);
+        assertEquals(52_000L, session.startedAtMs);
+        assertEquals("Bob", session.senderName);
+        assertEquals("Msg 2", session.latestText);
     }
 }

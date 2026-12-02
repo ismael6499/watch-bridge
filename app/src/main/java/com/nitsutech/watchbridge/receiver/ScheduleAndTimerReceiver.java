@@ -8,14 +8,16 @@ import android.content.Intent;
 import android.os.Build;
 
 import com.nitsutech.watchbridge.data.PrefsManager;
+import com.nitsutech.watchbridge.service.PersistentRepeatForegroundService;
 import com.nitsutech.watchbridge.service.ProfileController;
 import com.nitsutech.watchbridge.wear.WearDataLayerManager;
+import com.nitsutech.watchbridge.widget.BridgeWidgetUpdater;
 
 import java.util.Calendar;
 
 /**
  * Handles Repeat Auto-Off timer expiration, Snooze 3m/5m wakeups (Idea #1),
- * and Auto After-Hours Schedule transitions (Idea #6).
+ * Auto After-Hours Schedule transitions (Idea #6), and Timed DND expirations.
  */
 public class ScheduleAndTimerReceiver extends BroadcastReceiver {
 
@@ -23,6 +25,7 @@ public class ScheduleAndTimerReceiver extends BroadcastReceiver {
     public static final String ACTION_SNOOZE_WAKEUP = "com.nitsutech.watchbridge.ACTION_SNOOZE_WAKEUP";
     public static final String ACTION_AFTER_HOURS_START = "com.nitsutech.watchbridge.ACTION_AFTER_HOURS_START";
     public static final String ACTION_AFTER_HOURS_END = "com.nitsutech.watchbridge.ACTION_AFTER_HOURS_END";
+    public static final String ACTION_DND_EXPIRED = "com.nitsutech.watchbridge.ACTION_DND_EXPIRED";
 
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -55,6 +58,13 @@ public class ScheduleAndTimerReceiver extends BroadcastReceiver {
                 }
             }
             scheduleAutoAfterHoursAlarms(context, prefs);
+        } else if (ACTION_DND_EXPIRED.equals(action)) {
+            prefs.getActiveTimedDndRules(System.currentTimeMillis());
+            scheduleNextDndExpirationAlarm(context, prefs);
+            BridgeWidgetUpdater.updateAllWidgets(context);
+            WearDataLayerManager.syncStateAsync(context);
+            context.sendBroadcast(new Intent(PersistentRepeatForegroundService.ACTION_STATE_BROADCAST)
+                    .setPackage(context.getPackageName()));
         }
     }
 
@@ -138,6 +148,121 @@ public class ScheduleAndTimerReceiver extends BroadcastReceiver {
                 nowDow, nowMinutesOfDay, startHour, startMin, endHour, endMin,
                 weekdaysOnly ? DAYS_WEEKDAYS : DAYS_ALL
         );
+    }
+
+    public static boolean isAutoAfterHoursActiveNow(PrefsManager prefs, long nowMs) {
+        if (prefs == null || !prefs.isAutoAfterHoursEnabled()) return false;
+        Calendar cal = Calendar.getInstance();
+        cal.setTimeInMillis(nowMs);
+        int nowMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
+        return isWithinAfterHoursWindow(
+                cal.get(Calendar.DAY_OF_WEEK),
+                nowMin,
+                prefs.getAfterHoursStartHour(),
+                prefs.getAfterHoursStartMin(),
+                prefs.getAfterHoursEndHour(),
+                prefs.getAfterHoursEndMin(),
+                prefs.isAfterHoursWeekdaysOnly()
+        );
+    }
+
+    public static boolean isAfterHoursActiveForApp(
+            PrefsManager prefs, String packageName, boolean isGroup, long nowMs
+    ) {
+        return isAfterHoursActiveForApp(prefs, packageName, isGroup, null, nowMs);
+    }
+
+    public static boolean isAfterHoursActiveForApp(
+            PrefsManager prefs,
+            String packageName,
+            boolean isGroup,
+            PrefsManager.AfterHoursAppRule overrideRule,
+            long nowMs
+    ) {
+        return getAfterHoursBehaviorForApp(prefs, packageName, isGroup, overrideRule, nowMs)
+                != PrefsManager.AH_BEHAVIOR_NORMAL;
+    }
+
+    public static int getAfterHoursBehaviorForApp(
+            PrefsManager prefs,
+            String packageName,
+            boolean isGroup,
+            PrefsManager.AfterHoursAppRule overrideRule,
+            long nowMs
+    ) {
+        if (prefs == null || packageName == null) return PrefsManager.AH_BEHAVIOR_NORMAL;
+        PrefsManager.AfterHoursAppRule rule = overrideRule != null
+                ? overrideRule
+                : prefs.getAfterHoursRuleForPackage(packageName);
+        boolean manualAfterHours = prefs.getActiveProfile() == PrefsManager.PROFILE_AFTER_HOURS;
+        return getAfterHoursRuleBehaviorNow(
+                rule,
+                isGroup,
+                manualAfterHours,
+                prefs.isAutoAfterHoursEnabled(),
+                prefs.getAfterHoursStartHour(),
+                prefs.getAfterHoursStartMin(),
+                prefs.getAfterHoursEndHour(),
+                prefs.getAfterHoursEndMin(),
+                prefs.isAfterHoursWeekdaysOnly(),
+                nowMs
+        );
+    }
+
+    public static boolean isAfterHoursRuleActiveNow(
+            PrefsManager.AfterHoursAppRule rule,
+            boolean isGroup,
+            boolean manualAfterHoursProfile,
+            boolean autoAfterHoursEnabled,
+            int globalStartH, int globalStartM,
+            int globalEndH, int globalEndM,
+            boolean globalWeekdaysOnly,
+            long nowMs
+    ) {
+        return getAfterHoursRuleBehaviorNow(
+                rule, isGroup, manualAfterHoursProfile, autoAfterHoursEnabled,
+                globalStartH, globalStartM, globalEndH, globalEndM, globalWeekdaysOnly, nowMs
+        ) != PrefsManager.AH_BEHAVIOR_NORMAL;
+    }
+
+    public static int getAfterHoursRuleBehaviorNow(
+            PrefsManager.AfterHoursAppRule rule,
+            boolean isGroup,
+            boolean manualAfterHoursProfile,
+            boolean autoAfterHoursEnabled,
+            int globalStartH, int globalStartM,
+            int globalEndH, int globalEndM,
+            boolean globalWeekdaysOnly,
+            long nowMs
+    ) {
+        if (rule == null) return PrefsManager.AH_BEHAVIOR_NORMAL;
+        int behavior = rule.getEffectiveBehavior(isGroup);
+        if (behavior == PrefsManager.AH_BEHAVIOR_NORMAL) return PrefsManager.AH_BEHAVIOR_NORMAL;
+
+        boolean custom = isGroup ? rule.groupCustomSchedule : rule.directCustomSchedule;
+        Calendar cal = Calendar.getInstance();
+        cal.setTimeInMillis(nowMs);
+        int nowDow = cal.get(Calendar.DAY_OF_WEEK);
+        int nowMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
+
+        boolean active;
+        if (custom) {
+            if (!autoAfterHoursEnabled) {
+                active = manualAfterHoursProfile;
+            } else {
+                int sH = isGroup ? rule.groupStartHour : rule.directStartHour;
+                int sM = isGroup ? rule.groupStartMin : rule.directStartMin;
+                int eH = isGroup ? rule.groupEndHour : rule.directEndHour;
+                int eM = isGroup ? rule.groupEndMin : rule.directEndMin;
+                int mask = isGroup ? rule.groupDaysMask : rule.directDaysMask;
+                active = isWithinDaysWindow(nowDow, nowMin, sH, sM, eH, eM, mask);
+            }
+        } else {
+            active = manualAfterHoursProfile
+                    || (autoAfterHoursEnabled && isWithinAfterHoursWindow(
+                            nowDow, nowMin, globalStartH, globalStartM, globalEndH, globalEndM, globalWeekdaysOnly));
+        }
+        return active ? behavior : PrefsManager.AH_BEHAVIOR_NORMAL;
     }
 
     public static void evaluateNowAndReschedule(Context context, PrefsManager prefs) {
@@ -229,6 +354,28 @@ public class ScheduleAndTimerReceiver extends BroadcastReceiver {
         long nextEnd = nextTimeTodayOrTomorrow(prefs.getAfterHoursEndHour(), prefs.getAfterHoursEndMin());
         scheduleExactOrFallback(am, nextStart, startPi);
         scheduleExactOrFallback(am, nextEnd, endPi);
+    }
+
+    public static void scheduleNextDndExpirationAlarm(Context context, PrefsManager prefs) {
+        if (context == null || prefs == null) return;
+        AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        Intent i = new Intent(context, ScheduleAndTimerReceiver.class);
+        i.setAction(ACTION_DND_EXPIRED);
+        long soonest = prefs.getSoonestTimedDndExpirationMs(System.currentTimeMillis());
+        if (soonest <= 0L) {
+            PendingIntent cancelPi = PendingIntent.getBroadcast(
+                    context, 9301, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_NO_CREATE
+            );
+            if (cancelPi != null) {
+                am.cancel(cancelPi);
+            }
+            return;
+        }
+        PendingIntent pi = PendingIntent.getBroadcast(
+                context, 9301, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
+        );
+        scheduleExactOrFallback(am, soonest, pi);
     }
 
     private static long nextTimeTodayOrTomorrow(int hour, int minute) {

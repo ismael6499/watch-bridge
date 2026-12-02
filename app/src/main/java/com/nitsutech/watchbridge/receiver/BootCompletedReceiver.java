@@ -15,6 +15,7 @@ public class BootCompletedReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         PrefsManager prefs = new PrefsManager(context);
         ScheduleAndTimerReceiver.evaluateNowAndReschedule(context, prefs);
+        ScheduleAndTimerReceiver.scheduleNextDndExpirationAlarm(context, prefs);
         if (prefs.isRepeatMode()) {
             long end = prefs.getRepeatEndTimeMs();
             if (end > 0 && System.currentTimeMillis() >= end) {

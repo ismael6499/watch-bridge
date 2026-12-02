@@ -7,6 +7,7 @@ import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.os.Build;
+import android.os.PowerManager;
 
 import androidx.annotation.NonNull;
 import androidx.core.app.NotificationCompat;
@@ -24,6 +25,7 @@ import com.google.android.gms.wearable.WearableListenerService;
 import com.google.gson.Gson;
 import com.nitsutech.watchbridge.R;
 import com.nitsutech.watchbridge.complication.WatchBridgeComplicationService;
+import com.nitsutech.watchbridge.receiver.WatchNotifActionReceiver;
 import com.nitsutech.watchbridge.tile.WatchBridgeTileService;
 import com.nitsutech.watchbridge.ui.WearMainActivity;
 import com.nitsutech.watchbridge.wear.WatchAudioHelper;
@@ -86,7 +88,7 @@ public class WatchWearListenerService extends WearableListenerService {
             WatchNotifHelper.reconcileWithState(this, state);
             if (state.activeAlertCount == 0) {
                 NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-                if (nm != null) nm.cancel(8801);
+                if (nm != null) nm.cancel(WatchNotifHelper.ESCALATION_NOTIF_ID);
             }
             refreshWatchSurfaces();
             sendBroadcast(new Intent(ACTION_WATCH_STATE_UPDATED).setPackage(getPackageName()));
@@ -150,27 +152,49 @@ public class WatchWearListenerService extends WearableListenerService {
     }
 
     private void handleIncomingAlertTick(WearProtocol.AlertTickPayload tick, WearProtocol.WatchStatePayload state) {
+        if (tick.silentOnWatch) {
+            // Silent delivery: show notification card on Watch drawer without vibration, sound, TTS, or screen wake
+            if (tick.isCall || tick.notificationKind == WearProtocol.KIND_CALL) {
+                WatchNotifHelper.postIncomingCallNotification(this, tick);
+            } else {
+                WatchNotifHelper.postWatchNotification(this, tick, state);
+            }
+            return;
+        }
         if (tick.isCall || tick.notificationKind == WearProtocol.KIND_CALL) {
             handleIncomingCall(tick);
             return;
         }
-        if (tick.silentOnWatch) {
-            // Silent delivery: show notification card on Watch drawer without vibration, sound, TTS, or screen wake
+        PowerManager.WakeLock wl = null;
+        try {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            if (pm != null) {
+                wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WatchBridgeWear:AlertTick");
+                wl.acquire(2_500L);
+            }
+        } catch (Exception ignored) {
+        }
+        try {
             WatchNotifHelper.postWatchNotification(this, tick, state);
-            return;
-        }
-        WatchHapticHelper.playPattern(this, tick.hapticPattern, tick.escalationLevel);
-        WatchNotifHelper.postWatchNotification(this, tick, state);
+            WatchHapticHelper.playPattern(this, tick.hapticPattern, tick.escalationLevel);
 
-        if (tick.autoTts && tick.senderName != null && tick.messageText != null) {
-            WatchAudioHelper.speakTts(this, tick.appLabel + ", " + tick.senderName + ": " + tick.messageText,
-                    state != null ? state.ttsLanguage : "es");
-        }
+            if (tick.autoTts && tick.senderName != null && tick.messageText != null) {
+                WatchAudioHelper.speakTts(this, tick.appLabel + ", " + tick.senderName + ": " + tick.messageText,
+                        state != null ? state.ttsLanguage : "es");
+            }
 
-        // Idea #8 Progressive Wake-Up Escalation at Attempt 3+
-        if (tick.escalationLevel >= 3) {
-            WatchAudioHelper.playEscalationChime(this);
-            postEscalatedWatchNotification(tick);
+            // Idea #8 Progressive Wake-Up Escalation at Attempt 3+
+            if (tick.escalationLevel >= 3) {
+                WatchAudioHelper.playEscalationChime(this);
+                postEscalatedWatchNotification(tick, state);
+            }
+        } finally {
+            if (wl != null && wl.isHeld()) {
+                try {
+                    wl.release();
+                } catch (Exception ignored) {
+                }
+            }
         }
     }
 
@@ -195,7 +219,7 @@ public class WatchWearListenerService extends WearableListenerService {
         }
     }
 
-    private void postEscalatedWatchNotification(WearProtocol.AlertTickPayload tick) {
+    private void postEscalatedWatchNotification(WearProtocol.AlertTickPayload tick, WearProtocol.WatchStatePayload state) {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (nm == null) return;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -207,14 +231,44 @@ public class WatchWearListenerService extends WearableListenerService {
             ch.enableVibration(true);
             nm.createNotificationChannel(ch);
         }
+        int escId = WatchNotifHelper.ESCALATION_NOTIF_ID;
         Intent openIntent = new Intent(this, WearMainActivity.class);
         openIntent.putExtra(WearMainActivity.EXTRA_OPEN_CHAT_KEY, tick.conversationKey);
         openIntent.putExtra(WearMainActivity.EXTRA_ESCALATED, true);
         openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pi = PendingIntent.getActivity(
-                this, 8801, openIntent,
+                this, escId, openIntent,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
         );
+
+        Intent deleteIntent = new Intent(this, WatchNotifActionReceiver.class);
+        deleteIntent.setAction(WatchNotifActionReceiver.ACTION_DISMISS_WATCH_NOTIF);
+        deleteIntent.putExtra(WatchNotifActionReceiver.EXTRA_CONV_KEY, tick.conversationKey);
+        deleteIntent.putExtra(WatchNotifActionReceiver.EXTRA_NOTIF_ID, escId);
+        PendingIntent deletePi = PendingIntent.getBroadcast(
+                this, escId + 1, deleteIntent,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
+        );
+
+        Intent stopIntent = new Intent(this, WatchNotifActionReceiver.class);
+        stopIntent.setAction(WatchNotifActionReceiver.ACTION_WATCH_STOP_ALERT);
+        stopIntent.putExtra(WatchNotifActionReceiver.EXTRA_CONV_KEY, tick.conversationKey);
+        stopIntent.putExtra(WatchNotifActionReceiver.EXTRA_NOTIF_ID, escId);
+        PendingIntent stopPi = PendingIntent.getBroadcast(
+                this, escId + 2, stopIntent,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
+        );
+
+        Intent snoozeIntent = new Intent(this, WatchNotifActionReceiver.class);
+        snoozeIntent.setAction(WatchNotifActionReceiver.ACTION_WATCH_SNOOZE_3M);
+        snoozeIntent.putExtra(WatchNotifActionReceiver.EXTRA_CONV_KEY, tick.conversationKey);
+        snoozeIntent.putExtra(WatchNotifActionReceiver.EXTRA_NOTIF_ID, escId);
+        PendingIntent snoozePi = PendingIntent.getBroadcast(
+                this, escId + 3, snoozeIntent,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
+        );
+        int snoozeMin = (state != null && state.defaultSnoozeMinutes > 0) ? state.defaultSnoozeMinutes : 3;
+
         Notification n = new NotificationCompat.Builder(this, CHANNEL_WATCH_ESCALATION)
                 .setSmallIcon(R.drawable.ic_watch_logo)
                 .setContentTitle(tick.senderName + " (" + tick.appLabel + ")")
@@ -222,10 +276,13 @@ public class WatchWearListenerService extends WearableListenerService {
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setAutoCancel(true)
+                .setDeleteIntent(deletePi)
                 .setFullScreenIntent(pi, true)
                 .setContentIntent(pi)
+                .addAction(R.drawable.ic_watch_logo, getString(R.string.wear_notif_stop), stopPi)
+                .addAction(R.drawable.ic_watch_logo, getString(R.string.wear_btn_snooze_fmt, snoozeMin), snoozePi)
                 .build();
-        nm.notify(8801, n);
+        nm.notify(escId, n);
     }
 
     private void refreshWatchSurfaces() {

@@ -56,16 +56,47 @@
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
 
-        <Button
-            android:id="@+id/btn_edit_app_timers"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:backgroundTint="@color/btn_mode_bg"
-            android:text="@string/btn_edit_app_timers"
-            android:textAllCaps="false"
-            android:textColor="@color/dialog_accent"
-            android:textSize="12sp"
-            android:textStyle="bold" />
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btn_edit_app_timers"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:backgroundTint="@color/btn_mode_bg"
+                android:text="@string/btn_edit_app_timers"
+                android:textAllCaps="false"
+                android:textColor="@color/dialog_accent"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btn_app_dnd"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:text="@string/btn_app_dnd_short"
+                android:textAllCaps="false"
+                android:textColor="@color/dialog_accent"
+                android:textSize="12sp"
+                app:strokeColor="@color/dialog_accent" />
+
+            <Button
+                android:id="@+id/btn_test_app_rule"
+                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/btn_test_app_short"
+                android:textAllCaps="false"
+                android:textColor="@color/dialog_accent"
+                android:textSize="12sp"
+                app:strokeColor="@color/dialog_accent" />
+        </LinearLayout>
     </LinearLayout>
 </androidx.cardview.widget.CardView>

@@ -115,10 +115,16 @@ public class BridgeWidgetUpdater {
     }
 
     private static String buildSubText(Context context, PrefsManager prefs, int profile, int activeAlerts) {
+        int activeDnds = prefs.getActiveTimedDndRules(System.currentTimeMillis()).size();
+        String base;
         if (profile == PrefsManager.PROFILE_REPEAT && prefs.getRepeatEndTimeMs() > System.currentTimeMillis()) {
             long remMin = Math.max(1L, (prefs.getRepeatEndTimeMs() - System.currentTimeMillis()) / 60_000L);
-            return context.getString(R.string.widget_status_repeat_timer, remMin, activeAlerts);
+            base = context.getString(R.string.widget_status_repeat_timer, remMin, activeAlerts);
+        } else {
+            base = context.getString(R.string.widget_status_alerts, activeAlerts);
         }
-        return context.getString(R.string.widget_status_alerts, activeAlerts);
+        return activeDnds > 0
+                ? base + " • " + context.getString(R.string.widget_dnd_active_fmt, activeDnds)
+                : base;
     }
 }

@@ -12,6 +12,7 @@ import com.nitsutech.watchbridge.wear.WatchAudioHelper;
 import com.nitsutech.watchbridge.wear.WatchDataClient;
 import com.nitsutech.watchbridge.wear.WatchHapticHelper;
 import com.nitsutech.watchbridge.wear.WatchNotifHelper;
+import com.nitsutech.watchbridge.wear.WatchPrefsManager;
 import com.nitsutech.watchbridge.wear.WearProtocol;
 
 public class WatchNotifActionReceiver extends BroadcastReceiver {
@@ -55,7 +56,9 @@ public class WatchNotifActionReceiver extends BroadcastReceiver {
             }
         } else if (ACTION_WATCH_SNOOZE_3M.equals(action)) {
             if (convKey != null) {
-                WatchDataClient.snoozeChat(context, convKey, 3);
+                int mins = new WatchPrefsManager(context).getState().defaultSnoozeMinutes;
+                if (mins <= 0) mins = 3;
+                WatchDataClient.snoozeChat(context, convKey, mins);
                 cancelLocalNotif(context, convKey, notifId);
             }
         } else if (ACTION_WATCH_MARK_READ.equals(action)) {
@@ -95,9 +98,10 @@ public class WatchNotifActionReceiver extends BroadcastReceiver {
 
     private void cancelLocalNotif(Context context, String convKey, int notifId) {
         WatchNotifHelper.cancelForChat(context, convKey);
-        if (notifId > 0) {
-            NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) nm.cancel(notifId);
+        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm != null) {
+            if (notifId > 0) nm.cancel(notifId);
+            nm.cancel(WatchNotifHelper.ESCALATION_NOTIF_ID);
         }
     }
 }

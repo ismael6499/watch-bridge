@@ -212,12 +212,27 @@ public class WearDataLayerManager {
         state.activeProfile = prefs.getActiveProfile();
         state.repeatEndTimeMs = prefs.getRepeatEndTimeMs();
         state.defaultRepeatDurationMin = prefs.getDefaultRepeatDurationMin();
+        state.defaultSnoozeMinutes = prefs.getDefaultSnoozeMinutes();
         state.phoneBatteryPct = readBatteryPct(context);
         state.phoneRingerMode = readRingerMode(context);
         state.activeAlertCount = PersistentRepeatForegroundService.getActiveSessionCount();
         state.isFindingPhone = com.nitsutech.watchbridge.service.AlertAudioHelper.isFindPhoneRinging();
         state.ttsLanguage = prefs.getWatchTtsLanguage();
         state.syncedAtMs = System.currentTimeMillis();
+        state.globalDndAllowVips = prefs.isGlobalDndAllowVips();
+        state.globalDndAllowUrgent = prefs.isGlobalDndAllowUrgent();
+        for (PrefsManager.TimedDndRule dnd : prefs.getActiveTimedDndRules(state.syncedAtMs)) {
+            WearProtocol.TimedDndDto dto = new WearProtocol.TimedDndDto();
+            dto.id = dnd.id;
+            dto.targetType = dnd.targetType;
+            dto.targetKey = dnd.targetKey;
+            dto.targetLabel = dnd.targetLabel;
+            dto.chatTypeScope = dnd.chatTypeScope;
+            dto.untilMs = dnd.untilMs;
+            dto.allowVips = dnd.allowVips;
+            dto.allowUrgentKeywords = dnd.allowUrgentKeywords;
+            state.activeDnds.add(dto);
+        }
 
         List<AppRuleEntity> rules = db.appRuleDao().getAllSync();
         for (AppRuleEntity r : rules) {

@@ -39,6 +39,12 @@ public class RuleEvaluator {
     public static Decision evaluate(Context context, ParsedMessage msg, AppRuleEntity appRule,
                                     List<SenderRuleEntity> senderRules, PrefsManager prefs, long nowMs,
                                     boolean bypassPhoneInUse) {
+        return evaluate(context, msg, appRule, senderRules, prefs, nowMs, bypassPhoneInUse, null);
+    }
+
+    public static Decision evaluate(Context context, ParsedMessage msg, AppRuleEntity appRule,
+                                    List<SenderRuleEntity> senderRules, PrefsManager prefs, long nowMs,
+                                    boolean bypassPhoneInUse, PrefsManager.AfterHoursAppRule ahOverride) {
         Decision d = new Decision();
         if (msg == null || appRule == null) {
             return d;
@@ -47,7 +53,6 @@ public class RuleEvaluator {
         int profile = prefs.getActiveProfile();
         boolean repeatMode = profile == PrefsManager.PROFILE_REPEAT;
         boolean workMode = profile == PrefsManager.PROFILE_WORK;
-        boolean afterHoursMode = profile == PrefsManager.PROFILE_AFTER_HOURS;
         boolean allowRepeatNow = repeatMode || prefs.isRepeatInAllModesEnabled();
 
         // 1. Check urgent keywords
@@ -108,15 +113,38 @@ public class RuleEvaluator {
 
         // Work Focus optional Group Chat mute
         if (workMode && msg.isGroup && prefs.isWorkMuteGroupsEnabled()
-                && !d.isVip && !d.isUrgentKeyword && !msg.isIncomingCall) {
+                && !d.isVip && !d.isUrgentKeyword && !msg.isIncomingCall
+                && (matchedSender == null || matchedSender.silentWatchMode != 3)) {
             d.shouldBridge = false;
             d.shouldRepeat = false;
             return d;
         }
 
-        // After-Hours silenced app check: do not alert Watch/Phone, but flag so service still saves message to app history
-        if (afterHoursMode && prefs.isPackageMutedInAfterHours(msg.packageName)
-                && !d.isVip && !d.isUrgentKeyword && !msg.isIncomingCall) {
+        // Unified DND & After-Hours resolution (Sender/Group > App 1-on-1/Group > Active Mode > Global)
+        PrefsManager.AfterHoursAppRule effectiveAh = ahOverride != null
+                ? ahOverride
+                : prefs.getAfterHoursRuleForPackage(msg.packageName);
+        DndEngine.DndResolution dndRes = DndEngine.resolve(
+                msg,
+                appRule,
+                matchedSender,
+                d.isVip,
+                d.isUrgentKeyword,
+                profile,
+                prefs.getActiveTimedDndRules(nowMs),
+                prefs.getModeDndConfig(profile),
+                prefs.getModeDndConfig(PrefsManager.PROFILE_AFTER_HOURS),
+                effectiveAh,
+                prefs.isAutoAfterHoursEnabled(),
+                prefs.getAfterHoursStartHour(),
+                prefs.getAfterHoursStartMin(),
+                prefs.getAfterHoursEndHour(),
+                prefs.getAfterHoursEndMin(),
+                prefs.isAfterHoursWeekdaysOnly(),
+                nowMs
+        );
+
+        if (dndRes.hideAfterHoursVault) {
             d.shouldBridge = false;
             d.shouldRepeat = false;
             d.suppressedAfterHours = true;
@@ -131,8 +159,7 @@ public class RuleEvaluator {
             return d;
         }
 
-        // Two-level Silent on Watch check (SenderRule > AppRule; VIP / Urgent / Calls win and stay loud!)
-        if (shouldSilenceOnWatch(appRule, matchedSender, d.isVip, d.isUrgentKeyword, msg.isIncomingCall, nowMs)) {
+        if (dndRes.silenceOnWatch) {
             d.silentOnWatch = true;
             d.shouldRepeat = false;
             d.phoneSoundMode = 0;
@@ -142,7 +169,7 @@ public class RuleEvaluator {
         // Source chat is muted / silent (no sound & no vibration in WhatsApp/Teams):
         // Bridge normally to thread & watch without repeating and without vibrating the watch.
         if (msg.isSourceSilent && prefs.isRespectSourceMutedEnabled()
-                && !d.isVip && !d.isUrgentKeyword && !msg.isIncomingCall) {
+                && !d.isVip && !d.isUrgentKeyword && !msg.isIncomingCall && !dndRes.forcedAlert) {
             d.sourceSilent = true;
             d.shouldRepeat = false;
             d.phoneSoundMode = 0;
@@ -161,9 +188,72 @@ public class RuleEvaluator {
         return d;
     }
 
+    public static boolean isSessionSilencedByDnd(
+            Context context,
+            String conversationKey,
+            String packageName,
+            String senderName,
+            String conversationTitle,
+            String messageText,
+            boolean isGroup,
+            boolean isCall,
+            AppRuleEntity appRule,
+            List<SenderRuleEntity> senderRules,
+            PrefsManager prefs,
+            long nowMs
+    ) {
+        if (prefs == null || packageName == null) return false;
+        ParsedMessage msg = new ParsedMessage();
+        msg.conversationKey = conversationKey == null ? "" : conversationKey;
+        msg.packageName = packageName;
+        msg.senderName = senderName == null ? "" : senderName;
+        msg.conversationTitle = conversationTitle == null ? "" : conversationTitle;
+        msg.messageText = messageText == null ? "" : messageText;
+        msg.isGroup = isGroup;
+        msg.isIncomingCall = isCall;
+
+        SenderRuleEntity matchedSender = findMatchingSenderRule(msg, senderRules);
+        boolean isVip = matchedSender != null && matchedSender.isVip;
+        boolean isUrgent = containsUrgentKeyword(msg.senderName + " " + msg.messageText, prefs.getUrgentKeywordsList());
+        int profile = prefs.getActiveProfile();
+
+        DndEngine.DndResolution res = DndEngine.resolve(
+                msg,
+                appRule,
+                matchedSender,
+                isVip,
+                isUrgent,
+                profile,
+                prefs.getActiveTimedDndRules(nowMs),
+                prefs.getModeDndConfig(profile),
+                prefs.getModeDndConfig(PrefsManager.PROFILE_AFTER_HOURS),
+                prefs.getAfterHoursRuleForPackage(packageName),
+                prefs.isAutoAfterHoursEnabled(),
+                prefs.getAfterHoursStartHour(),
+                prefs.getAfterHoursStartMin(),
+                prefs.getAfterHoursEndHour(),
+                prefs.getAfterHoursEndMin(),
+                prefs.isAfterHoursWeekdaysOnly(),
+                nowMs
+        );
+        return res.silenceOnWatch || res.hideAfterHoursVault;
+    }
+
     public static boolean shouldSilenceOnWatch(
             AppRuleEntity appRule,
             SenderRuleEntity matchedSender,
+            boolean isVip,
+            boolean isUrgentKeyword,
+            boolean isIncomingCall,
+            long nowMs
+    ) {
+        return shouldSilenceOnWatch(appRule, matchedSender, false, isVip, isUrgentKeyword, isIncomingCall, nowMs);
+    }
+
+    public static boolean shouldSilenceOnWatch(
+            AppRuleEntity appRule,
+            SenderRuleEntity matchedSender,
+            boolean isGroup,
             boolean isVip,
             boolean isUrgentKeyword,
             boolean isIncomingCall,
@@ -186,6 +276,14 @@ public class RuleEvaluator {
             }
         }
         if (appRule == null) return false;
+        if (isGroup) {
+            return com.nitsutech.watchbridge.receiver.ScheduleAndTimerReceiver.isSilentRuleActiveNow(
+                    appRule.groupSilentWatchMode,
+                    appRule.groupSilentStartHour, appRule.groupSilentStartMin,
+                    appRule.groupSilentEndHour, appRule.groupSilentEndMin,
+                    appRule.groupSilentDaysMask, nowMs
+            );
+        }
         return com.nitsutech.watchbridge.receiver.ScheduleAndTimerReceiver.isSilentRuleActiveNow(
                 appRule.silentWatchMode,
                 appRule.silentStartHour, appRule.silentStartMin,

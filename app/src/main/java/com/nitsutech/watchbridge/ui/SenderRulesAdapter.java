@@ -4,6 +4,7 @@ import android.content.Context;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.Button;
 import android.widget.ImageButton;
 import android.widget.TextView;
 
@@ -12,19 +13,26 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.nitsutech.watchbridge.R;
 import com.nitsutech.watchbridge.data.AppDatabase;
+import com.nitsutech.watchbridge.data.PrefsManager;
 import com.nitsutech.watchbridge.data.SenderRuleEntity;
 
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 
 public class SenderRulesAdapter extends RecyclerView.Adapter<SenderRulesAdapter.VH> {
 
     public interface Listener {
         void onEditRule(SenderRuleEntity rule);
         void onDeleteRule(SenderRuleEntity rule);
+        void onDndRule(SenderRuleEntity rule);
+        void onTestRule(SenderRuleEntity rule);
     }
 
     private final List<SenderRuleEntity> items = new ArrayList<>();
+    private final List<PrefsManager.TimedDndRule> activeDnds = new ArrayList<>();
     private final Listener listener;
 
     public SenderRulesAdapter(Listener listener) {
@@ -34,6 +42,12 @@ public class SenderRulesAdapter extends RecyclerView.Adapter<SenderRulesAdapter.
     public void submitList(List<SenderRuleEntity> list) {
         items.clear();
         if (list != null) items.addAll(list);
+        notifyDataSetChanged();
+    }
+
+    public void submitActiveDnds(List<PrefsManager.TimedDndRule> dnds) {
+        activeDnds.clear();
+        if (dnds != null) activeDnds.addAll(dnds);
         notifyDataSetChanged();
     }
 
@@ -74,8 +88,28 @@ public class SenderRulesAdapter extends RecyclerView.Adapter<SenderRulesAdapter.
             silentTag = " • " + ctx.getString(R.string.badge_silent_override);
         }
 
+        long nowMs = System.currentTimeMillis();
+        String nameLow = r.senderOrChatName == null ? "" : r.senderOrChatName.trim().toLowerCase(Locale.ROOT);
+        for (PrefsManager.TimedDndRule dnd : activeDnds) {
+            if (dnd.targetType == PrefsManager.DND_TARGET_SENDER
+                    && dnd.targetKey != null
+                    && nameLow.equals(dnd.targetKey.trim().toLowerCase(Locale.ROOT))
+                    && dnd.isActiveAt(nowMs)) {
+                String untilStr = dnd.untilMs <= 0L
+                        ? ctx.getString(R.string.dnd_indefinite)
+                        : new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(dnd.untilMs));
+                silentTag += " • " + ctx.getString(R.string.badge_sender_dnd_fmt, untilStr);
+            }
+        }
+
         h.tvDetails.setText(appScope + " • " + chatType + " • " + action + " • " + ctx.getString(R.string.cooling_fmt, r.cooldownSec) + silentTag);
         h.itemView.setOnClickListener(v -> listener.onEditRule(r));
+        h.itemView.setOnLongClickListener(v -> {
+            listener.onTestRule(r);
+            return true;
+        });
+        h.btnDnd.setOnClickListener(v -> listener.onDndRule(r));
+        h.btnTest.setOnClickListener(v -> listener.onTestRule(r));
         h.btnDelete.setOnClickListener(v -> listener.onDeleteRule(r));
     }
 
@@ -87,12 +121,16 @@ public class SenderRulesAdapter extends RecyclerView.Adapter<SenderRulesAdapter.
     static class VH extends RecyclerView.ViewHolder {
         final TextView tvTitle;
         final TextView tvDetails;
+        final Button btnDnd;
+        final Button btnTest;
         final ImageButton btnDelete;
 
         VH(@NonNull View itemView) {
             super(itemView);
             tvTitle = itemView.findViewById(R.id.tv_sender_rule_name);
             tvDetails = itemView.findViewById(R.id.tv_sender_rule_details);
+            btnDnd = itemView.findViewById(R.id.btn_dnd_sender_rule);
+            btnTest = itemView.findViewById(R.id.btn_test_sender_rule);
             btnDelete = itemView.findViewById(R.id.btn_delete_sender_rule);
         }
     }

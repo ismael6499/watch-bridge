@@ -58,6 +58,7 @@ import com.nitsutech.watchbridge.data.ChatMessageEntity;
 import com.nitsutech.watchbridge.data.PrefsManager;
 import com.nitsutech.watchbridge.data.SenderRuleEntity;
 import com.nitsutech.watchbridge.engine.ActionCache;
+import com.nitsutech.watchbridge.engine.DndEngine;
 import com.nitsutech.watchbridge.receiver.ScheduleAndTimerReceiver;
 import com.nitsutech.watchbridge.service.BridgeNotificationListenerService;
 import com.nitsutech.watchbridge.service.PersistentRepeatForegroundService;
@@ -70,6 +71,7 @@ import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 public class MainActivity extends AppCompatActivity {
@@ -100,6 +102,9 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvActiveAlertsCount;
     private TextView tvSessionBriefing;
     private ChipGroup cgRepeatDuration;
+    private TextView tvDndHubStatus;
+    private LinearLayout llActiveDndList;
+    private Button btnHubResumeAllDnd;
 
     // Tab 2: Apps
     private AppRulesAdapter appRulesAdapter;
@@ -229,6 +234,9 @@ public class MainActivity extends AppCompatActivity {
         tvActiveAlertsCount = findViewById(R.id.tv_active_alerts_count);
         tvSessionBriefing = findViewById(R.id.tv_session_briefing);
         cgRepeatDuration = findViewById(R.id.cg_repeat_duration);
+        tvDndHubStatus = findViewById(R.id.tv_dnd_hub_status);
+        llActiveDndList = findViewById(R.id.ll_active_dnd_list);
+        btnHubResumeAllDnd = findViewById(R.id.btn_hub_resume_all_dnd);
 
         etUrgentKeywords = findViewById(R.id.et_urgent_keywords);
         etTeamsReplies = findViewById(R.id.et_teams_replies);
@@ -311,6 +319,16 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btn_profile_repeat).setOnClickListener(v -> ProfileController.setProfile(this, PrefsManager.PROFILE_REPEAT, prefs.getDefaultRepeatDurationMin()));
         findViewById(R.id.btn_profile_work).setOnClickListener(v -> ProfileController.setProfile(this, PrefsManager.PROFILE_WORK, 0));
         findViewById(R.id.btn_profile_after_hours).setOnClickListener(v -> ProfileController.setProfile(this, PrefsManager.PROFILE_AFTER_HOURS, 0));
+
+        findViewById(R.id.btn_hub_quick_dnd).setOnClickListener(v -> showStartDndDialog(
+                PrefsManager.DND_TARGET_GLOBAL, "", getString(R.string.dnd_target_global_label), "*", PrefsManager.DND_SCOPE_BOTH
+        ));
+        btnHubResumeAllDnd.setOnClickListener(v -> {
+            ProfileController.resumeDndRule(this, "ALL");
+            Toast.makeText(this, R.string.toast_dnd_resumed, Toast.LENGTH_SHORT).show();
+            refreshUi();
+        });
+        findViewById(R.id.btn_hub_mode_dnd_matrix).setOnClickListener(v -> showModeDndMatrixDialog());
 
         cgRepeatDuration.setOnCheckedStateChangeListener((group, checkedIds) -> {
             if (checkedIds.isEmpty()) return;
@@ -428,10 +446,45 @@ public class MainActivity extends AppCompatActivity {
             public void onEditTimers(AppRuleEntity rule) {
                 showEditAppRuleDialog(rule);
             }
+
+            @Override
+            public void onDndApp(AppRuleEntity rule) {
+                showStartDndDialog(
+                        PrefsManager.DND_TARGET_APP,
+                        rule.packageName,
+                        rule.appName,
+                        "*",
+                        PrefsManager.DND_SCOPE_BOTH
+                );
+            }
+
+            @Override
+            public void onTestApp(AppRuleEntity rule) {
+                showTestAppMenu(rule);
+            }
         });
         rvApps.setAdapter(appRulesAdapter);
 
         findViewById(R.id.btn_add_app_rule).setOnClickListener(v -> showPickInstalledAppDialog());
+    }
+
+    private void showTestAppMenu(AppRuleEntity rule) {
+        String[] options = new String[]{
+                getString(R.string.opt_test_app_direct),
+                getString(R.string.opt_test_app_group)
+        };
+        newAlertDialogBuilder()
+                .setTitle(getString(R.string.dlg_test_app_title_fmt, rule.appName))
+                .setItems(options, (d, which) -> {
+                    boolean isGroup = which == 1;
+                    ProfileController.triggerTestAppMessage(MainActivity.this, rule, isGroup, statusMsg ->
+                            runOnUiThread(() -> {
+                                Toast.makeText(MainActivity.this, statusMsg, Toast.LENGTH_LONG).show();
+                                refreshUi();
+                            }));
+                })
+                .setNegativeButton(R.string.btn_cancel, null)
+                .show();
     }
 
     private void setupTab3Listeners() {
@@ -450,6 +503,26 @@ public class MainActivity extends AppCompatActivity {
                     WearDataLayerManager.syncStateBlocking(MainActivity.this);
                     runOnUiThread(MainActivity.this::loadSenderRulesAsync);
                 });
+            }
+
+            @Override
+            public void onDndRule(SenderRuleEntity rule) {
+                showStartDndDialog(
+                        PrefsManager.DND_TARGET_SENDER,
+                        rule.senderOrChatName,
+                        rule.senderOrChatName,
+                        rule.packageFilter,
+                        rule.chatTypeFilter
+                );
+            }
+
+            @Override
+            public void onTestRule(SenderRuleEntity rule) {
+                ProfileController.triggerTestSenderRule(MainActivity.this, rule, statusMsg ->
+                        runOnUiThread(() -> {
+                            Toast.makeText(MainActivity.this, statusMsg, Toast.LENGTH_LONG).show();
+                            refreshUi();
+                        }));
             }
         });
         rvRules.setAdapter(senderRulesAdapter);
@@ -639,7 +712,10 @@ public class MainActivity extends AppCompatActivity {
         spSnoozeMinutes.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(android.widget.AdapterView<?> parent, View view, int pos, long id) {
-                prefs.setDefaultSnoozeMinutes(snoozeValues[pos]);
+                if (snoozeValues[pos] != prefs.getDefaultSnoozeMinutes()) {
+                    prefs.setDefaultSnoozeMinutes(snoozeValues[pos]);
+                    WearDataLayerManager.syncStateAsync(MainActivity.this);
+                }
             }
 
             @Override
@@ -717,6 +793,8 @@ public class MainActivity extends AppCompatActivity {
 
         tvActiveAlertsCount.setText(getString(R.string.active_alerts_fmt, PersistentRepeatForegroundService.getActiveSessionCount()));
 
+        renderActiveDndHubSection();
+
         // Post-Session Briefing summary (Idea #12)
         int posted = prefs.getRepeatPostedNotifs();
         int bursts = prefs.getRepeatBurstsAbsorbed();
@@ -771,14 +849,22 @@ public class MainActivity extends AppCompatActivity {
         db.executor().execute(() -> {
             db.ensureDefaultsSync();
             List<AppRuleEntity> list = db.appRuleDao().getAllSync();
-            runOnUiThread(() -> appRulesAdapter.submitList(list));
+            List<PrefsManager.TimedDndRule> dnds = prefs.getActiveTimedDndRules(System.currentTimeMillis());
+            runOnUiThread(() -> {
+                appRulesAdapter.submitList(list);
+                appRulesAdapter.submitActiveDnds(dnds);
+            });
         });
     }
 
     private void loadSenderRulesAsync() {
         db.executor().execute(() -> {
             List<SenderRuleEntity> list = db.senderRuleDao().getAllSync();
-            runOnUiThread(() -> senderRulesAdapter.submitList(list));
+            List<PrefsManager.TimedDndRule> dnds = prefs.getActiveTimedDndRules(System.currentTimeMillis());
+            runOnUiThread(() -> {
+                senderRulesAdapter.submitList(list);
+                senderRulesAdapter.submitActiveDnds(dnds);
+            });
         });
     }
 
@@ -857,7 +943,12 @@ public class MainActivity extends AppCompatActivity {
         String daysStr = getString(prefs.isAfterHoursWeekdaysOnly()
                 ? R.string.after_hours_days_weekdays
                 : R.string.after_hours_days_daily);
-        int appCount = prefs.getAfterHoursMutedPackages().size();
+        int appCount = 0;
+        for (PrefsManager.AfterHoursAppRule r : prefs.getAfterHoursAppRules().values()) {
+            if (r != null && (r.directMuted || r.groupMuted)) {
+                appCount++;
+            }
+        }
         swAutoAfterHours.setText(getString(
                 R.string.setting_auto_after_hours_fmt,
                 daysStr, startStr, endStr, appCount
@@ -903,16 +994,31 @@ public class MainActivity extends AppCompatActivity {
 
         cbWeekdays.setChecked(prefs.isAfterHoursWeekdaysOnly());
 
-        Set<String> currentMuted = prefs.getAfterHoursMutedPackages();
-        List<CheckBox> appCheckBoxes = new ArrayList<>();
+        Map<String, PrefsManager.AfterHoursAppRule> draftRules = prefs.getAfterHoursAppRules();
         for (AppRuleEntity app : apps) {
-            CheckBox cb = new CheckBox(dialogContext());
-            cb.setText(app.appName);
-            cb.setTextColor(getColor(R.color.text_primary));
-            cb.setTag(app.packageName);
-            cb.setChecked(currentMuted.contains(app.packageName));
-            llApps.addView(cb);
-            appCheckBoxes.add(cb);
+            PrefsManager.AfterHoursAppRule rule = draftRules.computeIfAbsent(
+                    app.packageName, k -> new PrefsManager.AfterHoursAppRule());
+
+            LinearLayout card = new LinearLayout(dialogContext());
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setBackgroundResource(R.drawable.bg_dialog_input);
+            int pad = Math.round(10 * getResources().getDisplayMetrics().density);
+            card.setPadding(pad, pad, pad, pad);
+            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            cardLp.bottomMargin = Math.round(8 * getResources().getDisplayMetrics().density);
+            card.setLayoutParams(cardLp);
+
+            TextView tvTitle = new TextView(dialogContext());
+            tvTitle.setText(app.appName);
+            tvTitle.setTextColor(getColor(R.color.text_primary));
+            tvTitle.setTextSize(14f);
+            tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+            card.addView(tvTitle);
+
+            card.addView(buildAfterHoursTypeRow(app.appName, false, rule));
+            card.addView(buildAfterHoursTypeRow(app.appName, true, rule));
+            llApps.addView(card);
         }
 
         newAlertDialogBuilder()
@@ -922,19 +1028,221 @@ public class MainActivity extends AppCompatActivity {
                     prefs.setAfterHoursStart(startHm[0], startHm[1]);
                     prefs.setAfterHoursEnd(endHm[0], endHm[1]);
                     prefs.setAfterHoursWeekdaysOnly(cbWeekdays.isChecked());
-
-                    Set<String> selected = new HashSet<>();
-                    for (CheckBox cb : appCheckBoxes) {
-                        if (cb.isChecked() && cb.getTag() instanceof String) {
-                            selected.add((String) cb.getTag());
-                        }
-                    }
-                    prefs.setAfterHoursMutedPackages(selected);
+                    prefs.setAfterHoursAppRules(draftRules);
 
                     ScheduleAndTimerReceiver.evaluateNowAndReschedule(this, prefs);
                     WearDataLayerManager.syncStateAsync(this);
                     refreshUi();
                     Toast.makeText(this, R.string.toast_saved, Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton(R.string.btn_cancel, null)
+                .show();
+    }
+
+    private LinearLayout buildAfterHoursTypeRow(
+            String appName,
+            boolean isGroup,
+            PrefsManager.AfterHoursAppRule rule
+    ) {
+        LinearLayout row = new LinearLayout(dialogContext());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        int topPad = Math.round(4 * getResources().getDisplayMetrics().density);
+        row.setPadding(0, topPad, 0, topPad);
+
+        TextView tvType = new TextView(dialogContext());
+        tvType.setText(isGroup ? R.string.ah_type_group : R.string.ah_type_direct);
+        tvType.setTextColor(getColor(R.color.text_primary));
+        tvType.setTextSize(13f);
+        tvType.setMinWidth(Math.round(54 * getResources().getDisplayMetrics().density));
+
+        Spinner spBehavior = new Spinner(dialogContext());
+        spBehavior.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        bindSpinner(spBehavior, new String[]{
+                getString(R.string.ah_state_normal),
+                getString(R.string.ah_state_dnd_silent),
+                getString(R.string.ah_state_hide_vault)
+        });
+        spBehavior.setSelection(rule.getEffectiveBehavior(isGroup));
+
+        Button btnSched = new com.google.android.material.button.MaterialButton(
+                dialogContext(), null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+        btnSched.setAllCaps(false);
+        btnSched.setTextSize(11f);
+        btnSched.setTextColor(getColor(R.color.dialog_accent));
+
+        Runnable refreshRow = () -> {
+            int behavior = rule.getEffectiveBehavior(isGroup);
+            btnSched.setText(formatAfterHoursScheduleLabel(rule, isGroup));
+            btnSched.setAlpha(behavior != PrefsManager.AH_BEHAVIOR_NORMAL ? 1.0f : 0.45f);
+        };
+        refreshRow.run();
+
+        spBehavior.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(android.widget.AdapterView<?> parent, View view, int pos, long id) {
+                rule.setEffectiveBehavior(isGroup, pos);
+                refreshRow.run();
+            }
+
+            @Override
+            public void onNothingSelected(android.widget.AdapterView<?> parent) {
+            }
+        });
+        btnSched.setOnClickListener(view -> showAfterHoursSchedulePicker(appName, isGroup, rule, false, () -> {
+            spBehavior.setSelection(rule.getEffectiveBehavior(isGroup));
+            refreshRow.run();
+        }));
+
+        row.addView(tvType);
+        row.addView(spBehavior);
+        row.addView(btnSched);
+        return row;
+    }
+
+    private String formatAfterHoursScheduleLabel(PrefsManager.AfterHoursAppRule rule, boolean isGroup) {
+        boolean custom = isGroup ? rule.groupCustomSchedule : rule.directCustomSchedule;
+        if (!custom) {
+            return getString(R.string.ah_sched_global);
+        }
+        int sH = isGroup ? rule.groupStartHour : rule.directStartHour;
+        int sM = isGroup ? rule.groupStartMin : rule.directStartMin;
+        int eH = isGroup ? rule.groupEndHour : rule.directEndHour;
+        int eM = isGroup ? rule.groupEndMin : rule.directEndMin;
+        return String.format(Locale.US, "%02d:%02d–%02d:%02d", sH, sM, eH, eM);
+    }
+
+    private void showAfterHoursSchedulePicker(
+            String appName,
+            boolean isGroup,
+            PrefsManager.AfterHoursAppRule rule,
+            boolean showMuteToggle,
+            Runnable onUpdated
+    ) {
+        LinearLayout container = new LinearLayout(dialogContext());
+        container.setOrientation(LinearLayout.VERTICAL);
+        int pad = Math.round(16 * getResources().getDisplayMetrics().density);
+        container.setPadding(pad, pad, pad, pad);
+
+        Spinner spAhBehavior = null;
+        if (showMuteToggle) {
+            spAhBehavior = new Spinner(dialogContext());
+            bindSpinner(spAhBehavior, new String[]{
+                    getString(R.string.ah_state_normal),
+                    getString(R.string.ah_state_dnd_silent),
+                    getString(R.string.ah_state_hide_vault)
+            });
+            spAhBehavior.setSelection(rule.getEffectiveBehavior(isGroup));
+            container.addView(spAhBehavior);
+        }
+
+        View schedView = LayoutInflater.from(dialogContext()).inflate(R.layout.include_silent_watch_schedule, container, false);
+        ((TextView) schedView.findViewById(R.id.tv_silent_section_title)).setText(R.string.ah_mode_label);
+        Spinner spMode = schedView.findViewById(R.id.sp_dlg_silent_mode);
+        View schedBox = schedView.findViewById(R.id.ll_dlg_silent_schedule);
+        Button btnStart = schedView.findViewById(R.id.btn_dlg_silent_start);
+        Button btnEnd = schedView.findViewById(R.id.btn_dlg_silent_end);
+
+        int[] dayConstants = new int[]{
+                java.util.Calendar.MONDAY, java.util.Calendar.TUESDAY, java.util.Calendar.WEDNESDAY,
+                java.util.Calendar.THURSDAY, java.util.Calendar.FRIDAY, java.util.Calendar.SATURDAY,
+                java.util.Calendar.SUNDAY
+        };
+        CheckBox[] dayBoxes = new CheckBox[]{
+                schedView.findViewById(R.id.cb_day_mon),
+                schedView.findViewById(R.id.cb_day_tue),
+                schedView.findViewById(R.id.cb_day_wed),
+                schedView.findViewById(R.id.cb_day_thu),
+                schedView.findViewById(R.id.cb_day_fri),
+                schedView.findViewById(R.id.cb_day_sat),
+                schedView.findViewById(R.id.cb_day_sun)
+        };
+        int initMask = isGroup ? rule.groupDaysMask : rule.directDaysMask;
+        if (initMask == 0) initMask = ScheduleAndTimerReceiver.DAYS_WEEKDAYS;
+        for (int i = 0; i < dayBoxes.length; i++) {
+            int bit = 1 << (dayConstants[i] - 1);
+            dayBoxes[i].setChecked((initMask & bit) != 0);
+        }
+
+        final int[] startHm = new int[]{
+                isGroup ? rule.groupStartHour : rule.directStartHour,
+                isGroup ? rule.groupStartMin : rule.directStartMin
+        };
+        final int[] endHm = new int[]{
+                isGroup ? rule.groupEndHour : rule.directEndHour,
+                isGroup ? rule.groupEndMin : rule.directEndMin
+        };
+        Runnable refreshTimes = () -> {
+            btnStart.setText(getString(R.string.dlg_ah_start_btn_fmt,
+                    String.format(Locale.US, "%02d:%02d", startHm[0], startHm[1])));
+            btnEnd.setText(getString(R.string.dlg_ah_end_btn_fmt,
+                    String.format(Locale.US, "%02d:%02d", endHm[0], endHm[1])));
+        };
+        refreshTimes.run();
+
+        btnStart.setOnClickListener(view -> showTimePicker(startHm[0], startHm[1], (picker, h, m) -> {
+            startHm[0] = h;
+            startHm[1] = m;
+            refreshTimes.run();
+        }));
+        btnEnd.setOnClickListener(view -> showTimePicker(endHm[0], endHm[1], (picker, h, m) -> {
+            endHm[0] = h;
+            endHm[1] = m;
+            refreshTimes.run();
+        }));
+
+        bindSpinner(spMode, new String[]{
+                getString(R.string.ah_sched_global),
+                getString(R.string.ah_sched_custom)
+        });
+        boolean isCustomInit = isGroup ? rule.groupCustomSchedule : rule.directCustomSchedule;
+        spMode.setSelection(isCustomInit ? 1 : 0);
+        schedBox.setVisibility(isCustomInit ? View.VISIBLE : View.GONE);
+        spMode.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(android.widget.AdapterView<?> parent, View view, int pos, long id) {
+                schedBox.setVisibility(pos == 1 ? View.VISIBLE : View.GONE);
+            }
+
+            @Override
+            public void onNothingSelected(android.widget.AdapterView<?> parent) {
+            }
+        });
+
+        container.addView(schedView);
+
+        String typeLabel = getString(isGroup ? R.string.ah_type_group : R.string.ah_type_direct);
+        final Spinner spAhBehaviorFinal = spAhBehavior;
+        newAlertDialogBuilder()
+                .setTitle(getString(R.string.ah_sched_picker_title_fmt, appName, typeLabel))
+                .setView(container)
+                .setPositiveButton(R.string.btn_ok, (d, w) -> {
+                    if (spAhBehaviorFinal != null) {
+                        rule.setEffectiveBehavior(isGroup, spAhBehaviorFinal.getSelectedItemPosition());
+                    }
+                    boolean custom = spMode.getSelectedItemPosition() == 1;
+                    int mask = 0;
+                    for (int i = 0; i < dayBoxes.length; i++) {
+                        if (dayBoxes[i].isChecked()) {
+                            mask |= (1 << (dayConstants[i] - 1));
+                        }
+                    }
+                    if (isGroup) {
+                        rule.groupCustomSchedule = custom;
+                        rule.groupStartHour = startHm[0];
+                        rule.groupStartMin = startHm[1];
+                        rule.groupEndHour = endHm[0];
+                        rule.groupEndMin = endHm[1];
+                        rule.groupDaysMask = mask;
+                    } else {
+                        rule.directCustomSchedule = custom;
+                        rule.directStartHour = startHm[0];
+                        rule.directStartMin = startHm[1];
+                        rule.directEndHour = endHm[0];
+                        rule.directEndMin = endHm[1];
+                        rule.directDaysMask = mask;
+                    }
+                    if (onUpdated != null) onUpdated.run();
                 })
                 .setNegativeButton(R.string.btn_cancel, null)
                 .show();
@@ -1033,7 +1341,8 @@ public class MainActivity extends AppCompatActivity {
                 : new String[]{
                         getString(R.string.silent_mode_off),
                         getString(R.string.silent_mode_all_day),
-                        getString(R.string.silent_mode_schedule)
+                        getString(R.string.silent_mode_schedule),
+                        getString(R.string.silent_mode_always_alert)
                 };
         bindSpinner(helper.spMode, opts);
         int safeMode = Math.min(opts.length - 1, Math.max(0, mode));
@@ -1066,12 +1375,28 @@ public class MainActivity extends AppCompatActivity {
 
         Spinner spSoundMode = v.findViewById(R.id.sp_dlg_phone_sound);
         Spinner spHaptic = v.findViewById(R.id.sp_dlg_haptic_pattern);
-        SilentWatchUiHelper silentUi = bindSilentWatchUi(
-                v, false,
+        SwitchMaterial swAppSilentVips = v.findViewById(R.id.sw_dlg_app_silent_allow_vips);
+        SwitchMaterial swAppSilentUrgent = v.findViewById(R.id.sw_dlg_app_silent_allow_urgent);
+        EditText etAppSilentAllowed = v.findViewById(R.id.et_dlg_app_silent_allowed_senders);
+
+        View silentDirectRoot = v.findViewById(R.id.inc_silent_direct);
+        ((TextView) silentDirectRoot.findViewById(R.id.tv_silent_section_title)).setText(R.string.dlg_silent_direct_title);
+        SilentWatchUiHelper silentDirectUi = bindSilentWatchUi(
+                silentDirectRoot, false,
                 rule.silentWatchMode,
                 rule.silentStartHour, rule.silentStartMin,
                 rule.silentEndHour, rule.silentEndMin,
                 rule.silentDaysMask
+        );
+
+        View silentGroupRoot = v.findViewById(R.id.inc_silent_group);
+        ((TextView) silentGroupRoot.findViewById(R.id.tv_silent_section_title)).setText(R.string.dlg_silent_group_title);
+        SilentWatchUiHelper silentGroupUi = bindSilentWatchUi(
+                silentGroupRoot, false,
+                rule.groupSilentWatchMode,
+                rule.groupSilentStartHour, rule.groupSilentStartMin,
+                rule.groupSilentEndHour, rule.groupSilentEndMin,
+                rule.groupSilentDaysMask
         );
 
         swDirectEnabled.setChecked(rule.directEnabled);
@@ -1098,34 +1423,88 @@ public class MainActivity extends AppCompatActivity {
                 getString(R.string.haptic_urgent_wake)
         });
         spHaptic.setSelection(Math.min(3, Math.max(0, rule.hapticPattern)));
+        swAppSilentVips.setChecked(rule.silentAllowVips);
+        swAppSilentUrgent.setChecked(rule.silentAllowUrgent);
+        etAppSilentAllowed.setText(rule.silentAllowedSenders != null ? rule.silentAllowedSenders : "");
+
+        java.util.function.Consumer<AppRuleEntity> applyDialogFields = target -> {
+            target.directEnabled = swDirectEnabled.isChecked();
+            target.directRepeatEnabled = swDirectRepeat.isChecked();
+            target.directRepeatIntervalSec = parsePositiveInt(etDirectRepeatSec.getText().toString(), 12);
+            target.directCooldownSec = parseNonNegInt(etDirectCooldownSec.getText().toString(), 0);
+
+            target.groupEnabled = swGroupEnabled.isChecked();
+            target.groupRepeatEnabled = swGroupRepeat.isChecked();
+            target.groupRepeatIntervalSec = parsePositiveInt(etGroupRepeatSec.getText().toString(), 20);
+            target.groupCooldownSec = parseNonNegInt(etGroupCooldownSec.getText().toString(), 0);
+
+            target.phoneSoundMode = spSoundMode.getSelectedItemPosition();
+            target.hapticPattern = spHaptic.getSelectedItemPosition();
+            target.silentAllowVips = swAppSilentVips.isChecked();
+            target.silentAllowUrgent = swAppSilentUrgent.isChecked();
+            target.silentAllowedSenders = etAppSilentAllowed.getText().toString().trim();
+            target.silentWatchMode = silentDirectUi.getSelectedMode();
+            target.silentStartHour = silentDirectUi.startHour;
+            target.silentStartMin = silentDirectUi.startMin;
+            target.silentEndHour = silentDirectUi.endHour;
+            target.silentEndMin = silentDirectUi.endMin;
+            target.silentDaysMask = silentDirectUi.readDaysMask();
+
+            target.groupSilentWatchMode = silentGroupUi.getSelectedMode();
+            target.groupSilentStartHour = silentGroupUi.startHour;
+            target.groupSilentStartMin = silentGroupUi.startMin;
+            target.groupSilentEndHour = silentGroupUi.endHour;
+            target.groupSilentEndMin = silentGroupUi.endMin;
+            target.groupSilentDaysMask = silentGroupUi.readDaysMask();
+        };
+
+        PrefsManager.AfterHoursAppRule ahDraft = prefs.getAfterHoursRuleForPackage(rule.packageName);
+        Button btnAhDirect = v.findViewById(R.id.btn_dlg_ah_direct);
+        Button btnAhGroup = v.findViewById(R.id.btn_dlg_ah_group);
+        Runnable refreshAhButtons = () -> {
+            btnAhDirect.setText(ahDraft.directMuted
+                    ? getString(R.string.btn_dlg_ah_direct_fmt, formatAfterHoursScheduleLabel(ahDraft, false))
+                    : getString(R.string.btn_dlg_ah_direct_off));
+            btnAhGroup.setText(ahDraft.groupMuted
+                    ? getString(R.string.btn_dlg_ah_group_fmt, formatAfterHoursScheduleLabel(ahDraft, true))
+                    : getString(R.string.btn_dlg_ah_group_off));
+        };
+        refreshAhButtons.run();
+        btnAhDirect.setOnClickListener(view ->
+                showAfterHoursSchedulePicker(rule.appName, false, ahDraft, true, refreshAhButtons));
+        btnAhGroup.setOnClickListener(view ->
+                showAfterHoursSchedulePicker(rule.appName, true, ahDraft, true, refreshAhButtons));
+
+        View.OnClickListener runDialogTest = btnView -> {
+            boolean isGroupTest = btnView.getId() == R.id.btn_dlg_test_group;
+            AppRuleEntity snapshot = new AppRuleEntity();
+            snapshot.packageName = rule.packageName;
+            snapshot.appName = rule.appName;
+            snapshot.enabled = rule.enabled;
+            applyDialogFields.accept(snapshot);
+            ProfileController.triggerTestAppMessage(this, snapshot, isGroupTest, ahDraft, statusMsg ->
+                    runOnUiThread(() -> {
+                        Toast.makeText(this, statusMsg, Toast.LENGTH_LONG).show();
+                        refreshUi();
+                    }));
+        };
+        v.findViewById(R.id.btn_dlg_test_direct).setOnClickListener(runDialogTest);
+        v.findViewById(R.id.btn_dlg_test_group).setOnClickListener(runDialogTest);
 
         newAlertDialogBuilder()
                 .setTitle(rule.appName)
                 .setView(v)
                 .setPositiveButton(R.string.btn_save, (d, w) -> {
-                    rule.directEnabled = swDirectEnabled.isChecked();
-                    rule.directRepeatEnabled = swDirectRepeat.isChecked();
-                    rule.directRepeatIntervalSec = parsePositiveInt(etDirectRepeatSec.getText().toString(), 12);
-                    rule.directCooldownSec = parseNonNegInt(etDirectCooldownSec.getText().toString(), 0);
-
-                    rule.groupEnabled = swGroupEnabled.isChecked();
-                    rule.groupRepeatEnabled = swGroupRepeat.isChecked();
-                    rule.groupRepeatIntervalSec = parsePositiveInt(etGroupRepeatSec.getText().toString(), 20);
-                    rule.groupCooldownSec = parseNonNegInt(etGroupCooldownSec.getText().toString(), 0);
-
-                    rule.phoneSoundMode = spSoundMode.getSelectedItemPosition();
-                    rule.hapticPattern = spHaptic.getSelectedItemPosition();
-                    rule.silentWatchMode = silentUi.getSelectedMode();
-                    rule.silentStartHour = silentUi.startHour;
-                    rule.silentStartMin = silentUi.startMin;
-                    rule.silentEndHour = silentUi.endHour;
-                    rule.silentEndMin = silentUi.endMin;
-                    rule.silentDaysMask = silentUi.readDaysMask();
+                    applyDialogFields.accept(rule);
+                    prefs.setAfterHoursRuleForPackage(rule.packageName, ahDraft);
 
                     db.executor().execute(() -> {
                         db.appRuleDao().upsert(rule);
                         WearDataLayerManager.syncStateBlocking(this);
-                        runOnUiThread(this::loadAppRulesAsync);
+                        runOnUiThread(() -> {
+                            loadAppRulesAsync();
+                            updateAfterHoursSummaryLabel();
+                        });
                     });
                 })
                 .setNegativeButton(R.string.btn_cancel, null)
@@ -1142,6 +1521,7 @@ public class MainActivity extends AppCompatActivity {
         EditText etCooldownSec = v.findViewById(R.id.et_dlg_sender_cooldown_sec);
         CheckBox cbVip = v.findViewById(R.id.cb_dlg_sender_vip);
         CheckBox cbPhoneAlarm = v.findViewById(R.id.cb_dlg_sender_alarm);
+        CheckBox cbSilentUrgent = v.findViewById(R.id.cb_dlg_sender_silent_urgent);
 
         String[] appCodes = new String[]{"*", AppDatabase.PKG_TEAMS, AppDatabase.PKG_WHATSAPP, AppDatabase.PKG_WHATSAPP_BUSINESS};
         String[] appLabels = new String[]{
@@ -1178,6 +1558,7 @@ public class MainActivity extends AppCompatActivity {
         etCooldownSec.setText(String.valueOf(target.cooldownSec));
         cbVip.setChecked(target.isVip);
         cbPhoneAlarm.setChecked(target.phoneAlarmOverride);
+        cbSilentUrgent.setChecked(target.silentAllowUrgent);
         SilentWatchUiHelper silentUi = bindSilentWatchUi(
                 v, true,
                 target.silentWatchMode,
@@ -1186,26 +1567,42 @@ public class MainActivity extends AppCompatActivity {
                 target.silentDaysMask
         );
 
+        java.util.function.Consumer<SenderRuleEntity> applySenderFields = dest -> {
+            dest.senderOrChatName = etName.getText().toString().trim();
+            dest.packageFilter = appCodes[spApp.getSelectedItemPosition()];
+            dest.chatTypeFilter = spChatType.getSelectedItemPosition();
+            dest.actionMode = spActionMode.getSelectedItemPosition();
+            dest.repeatIntervalSec = parsePositiveInt(etRepeatSec.getText().toString(), 10);
+            dest.cooldownSec = parseNonNegInt(etCooldownSec.getText().toString(), 0);
+            dest.isVip = cbVip.isChecked();
+            dest.phoneAlarmOverride = cbPhoneAlarm.isChecked();
+            dest.silentAllowUrgent = cbSilentUrgent.isChecked();
+            dest.silentWatchMode = silentUi.getSelectedMode();
+            dest.silentStartHour = silentUi.startHour;
+            dest.silentStartMin = silentUi.startMin;
+            dest.silentEndHour = silentUi.endHour;
+            dest.silentEndMin = silentUi.endMin;
+            dest.silentDaysMask = silentUi.readDaysMask();
+        };
+
+        v.findViewById(R.id.btn_dlg_test_sender).setOnClickListener(btnView -> {
+            SenderRuleEntity snapshot = new SenderRuleEntity();
+            snapshot.id = target.id;
+            applySenderFields.accept(snapshot);
+            ProfileController.triggerTestSenderRule(this, snapshot, statusMsg ->
+                    runOnUiThread(() -> {
+                        Toast.makeText(this, statusMsg, Toast.LENGTH_LONG).show();
+                        refreshUi();
+                    }));
+        });
+
         newAlertDialogBuilder()
                 .setTitle(existing == null ? R.string.dlg_new_sender_rule : R.string.dlg_edit_sender_rule)
                 .setView(v)
                 .setPositiveButton(R.string.btn_save, (d, w) -> {
                     String name = etName.getText().toString().trim();
                     if (name.isEmpty()) return;
-                    target.senderOrChatName = name;
-                    target.packageFilter = appCodes[spApp.getSelectedItemPosition()];
-                    target.chatTypeFilter = spChatType.getSelectedItemPosition();
-                    target.actionMode = spActionMode.getSelectedItemPosition();
-                    target.repeatIntervalSec = parsePositiveInt(etRepeatSec.getText().toString(), 10);
-                    target.cooldownSec = parseNonNegInt(etCooldownSec.getText().toString(), 0);
-                    target.isVip = cbVip.isChecked();
-                    target.phoneAlarmOverride = cbPhoneAlarm.isChecked();
-                    target.silentWatchMode = silentUi.getSelectedMode();
-                    target.silentStartHour = silentUi.startHour;
-                    target.silentStartMin = silentUi.startMin;
-                    target.silentEndHour = silentUi.endHour;
-                    target.silentEndMin = silentUi.endMin;
-                    target.silentDaysMask = silentUi.readDaysMask();
+                    applySenderFields.accept(target);
 
                     db.executor().execute(() -> {
                         db.senderRuleDao().upsert(target);
@@ -1287,8 +1684,15 @@ public class MainActivity extends AppCompatActivity {
         db.executor().execute(() -> {
             List<AppRuleEntity> apps = db.appRuleDao().getAllSync();
             List<SenderRuleEntity> senders = db.senderRuleDao().getAllSync();
+            java.util.Map<String, Object> exportObj = new java.util.LinkedHashMap<>();
+            exportObj.put("appRules", apps);
+            exportObj.put("senderRules", senders);
+            exportObj.put("modeDndConfigs", prefs.getModeDndConfigs());
+            exportObj.put("globalDndAllowVips", prefs.isGlobalDndAllowVips());
+            exportObj.put("globalDndAllowUrgent", prefs.isGlobalDndAllowUrgent());
+            exportObj.put("globalDndAllowedSenders", prefs.getGlobalDndAllowedSenders());
             Gson gson = new GsonBuilder().setPrettyPrinting().create();
-            String json = gson.toJson(java.util.Map.of("appRules", apps, "senderRules", senders));
+            String json = gson.toJson(exportObj);
             runOnUiThread(() -> newAlertDialogBuilder()
                     .setTitle(R.string.btn_export_rules)
                     .setMessage(json)
@@ -1357,6 +1761,30 @@ public class MainActivity extends AppCompatActivity {
                                     }
                                 }
                             }
+                            if (obj.has("modeDndConfigs") && obj.get("modeDndConfigs").isJsonObject()) {
+                                Map<Integer, PrefsManager.ModeDndConfig> importedModes = gson.fromJson(
+                                        obj.get("modeDndConfigs"),
+                                        new TypeToken<Map<Integer, PrefsManager.ModeDndConfig>>() {}.getType()
+                                );
+                                if (importedModes != null) {
+                                    prefs.setModeDndConfigs(importedModes);
+                                }
+                            }
+                            if (obj.has("globalDndAllowVips")) {
+                                prefs.setGlobalDndAllowVips(obj.get("globalDndAllowVips").getAsBoolean());
+                            }
+                            if (obj.has("globalDndAllowUrgent")) {
+                                prefs.setGlobalDndAllowUrgent(obj.get("globalDndAllowUrgent").getAsBoolean());
+                            }
+                            if (obj.has("globalDndAllowedSenders") && obj.get("globalDndAllowedSenders").isJsonArray()) {
+                                List<String> allowed = gson.fromJson(
+                                        obj.get("globalDndAllowedSenders"),
+                                        new TypeToken<List<String>>() {}.getType()
+                                );
+                                if (allowed != null) {
+                                    prefs.setGlobalDndAllowedSenders(allowed);
+                                }
+                            }
                             WearDataLayerManager.syncStateBlocking(this);
                             runOnUiThread(() -> {
                                 refreshUi();
@@ -1369,6 +1797,562 @@ public class MainActivity extends AppCompatActivity {
                 })
                 .setNegativeButton(R.string.btn_cancel, null)
                 .show();
+    }
+
+    private void renderActiveDndHubSection() {
+        long nowMs = System.currentTimeMillis();
+        List<PrefsManager.TimedDndRule> active = prefs.getActiveTimedDndRules(nowMs);
+        llActiveDndList.removeAllViews();
+        if (active.isEmpty()) {
+            tvDndHubStatus.setText(R.string.dnd_none_active);
+            btnHubResumeAllDnd.setVisibility(View.GONE);
+            return;
+        }
+        tvDndHubStatus.setText(getString(R.string.dnd_active_count_fmt, active.size()));
+        btnHubResumeAllDnd.setVisibility(View.VISIBLE);
+
+        float d = getResources().getDisplayMetrics().density;
+        int pad = Math.round(8 * d);
+        int marginB = Math.round(6 * d);
+        for (PrefsManager.TimedDndRule r : active) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.setBackgroundResource(R.drawable.bg_dialog_input);
+            row.setPadding(pad, pad, pad, pad);
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rowLp.bottomMargin = marginB;
+            row.setLayoutParams(rowLp);
+
+            LinearLayout textCol = new LinearLayout(this);
+            textCol.setOrientation(LinearLayout.VERTICAL);
+            textCol.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView tvTitle = new TextView(this);
+            tvTitle.setText("🌙 " + formatDndTargetDisplay(r));
+            tvTitle.setTextColor(getColor(R.color.text_primary));
+            tvTitle.setTextSize(13f);
+            tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+
+            String sub = formatDndTimingSummary(r.untilMs, nowMs)
+                    + " • " + (r.allowVips ? getString(R.string.dnd_vips_allowed_tag) : getString(R.string.dnd_vips_blocked_tag))
+                    + (r.allowUrgentKeywords ? " • " + getString(R.string.dnd_urgent_allowed_tag) : "");
+            if (r.allowedSenders != null && !r.allowedSenders.isEmpty()) {
+                sub += " • +" + r.allowedSenders.size();
+            }
+            TextView tvSub = new TextView(this);
+            tvSub.setText(sub);
+            tvSub.setTextColor(getColor(R.color.text_secondary));
+            tvSub.setTextSize(11f);
+
+            textCol.addView(tvTitle);
+            textCol.addView(tvSub);
+
+            Button btnResume = new com.google.android.material.button.MaterialButton(
+                    this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
+            btnResume.setText(R.string.btn_resume_dnd);
+            btnResume.setAllCaps(false);
+            btnResume.setTextSize(11f);
+            btnResume.setTextColor(getColor(R.color.ok_green));
+            btnResume.setOnClickListener(v -> {
+                ProfileController.resumeDndRule(this, r.id);
+                Toast.makeText(this, R.string.toast_dnd_resumed, Toast.LENGTH_SHORT).show();
+                refreshUi();
+            });
+
+            row.addView(textCol);
+            row.addView(btnResume);
+            llActiveDndList.addView(row);
+        }
+    }
+
+    private String formatDndTargetDisplay(PrefsManager.TimedDndRule r) {
+        String base;
+        if (r.targetType == PrefsManager.DND_TARGET_GLOBAL) {
+            base = getString(R.string.dnd_target_global_label);
+        } else if (r.targetType == PrefsManager.DND_TARGET_MODE) {
+            int p = parseNonNegInt(r.targetKey, PrefsManager.PROFILE_NORMAL);
+            base = profileDisplayName(p);
+        } else {
+            base = !TextUtils.isEmpty(r.targetLabel) ? r.targetLabel : r.targetKey;
+        }
+        if (r.chatTypeScope == PrefsManager.DND_SCOPE_DIRECT) {
+            return base + " (" + getString(R.string.ah_type_direct) + ")";
+        } else if (r.chatTypeScope == PrefsManager.DND_SCOPE_GROUP) {
+            return base + " (" + getString(R.string.ah_type_group) + ")";
+        }
+        return base;
+    }
+
+    private String formatDndTimingSummary(long untilMs, long nowMs) {
+        if (untilMs <= 0L) return getString(R.string.dnd_indefinite);
+        String hm = new java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(new java.util.Date(untilMs));
+        long remMin = Math.max(1L, (untilMs - nowMs + 59_999L) / 60_000L);
+        return getString(R.string.dnd_until_time_fmt, hm) + " (" + getString(R.string.dnd_remaining_min_fmt, remMin) + ")";
+    }
+
+    private String profileDisplayName(int profileId) {
+        switch (profileId) {
+            case PrefsManager.PROFILE_REPEAT:
+                return getString(R.string.btn_mode_repeat);
+            case PrefsManager.PROFILE_WORK:
+                return getString(R.string.btn_mode_work);
+            case PrefsManager.PROFILE_AFTER_HOURS:
+                return getString(R.string.btn_mode_after_hours);
+            default:
+                return getString(R.string.btn_mode_normal);
+        }
+    }
+
+    private void showStartDndDialog(
+            int initialTargetType,
+            String initialTargetKey,
+            String initialTargetLabel,
+            String initialPkgFilter,
+            int initialScope
+    ) {
+        db.executor().execute(() -> {
+            db.ensureDefaultsSync();
+            List<AppRuleEntity> apps = db.appRuleDao().getAllSync();
+            runOnUiThread(() -> openStartDndDialogWithApps(
+                    apps, initialTargetType, initialTargetKey, initialTargetLabel, initialPkgFilter, initialScope));
+        });
+    }
+
+    private void openStartDndDialogWithApps(
+            List<AppRuleEntity> apps,
+            int initialTargetType,
+            String initialTargetKey,
+            String initialTargetLabel,
+            String initialPkgFilter,
+            int initialScope
+    ) {
+        View v = LayoutInflater.from(dialogContext()).inflate(R.layout.dialog_start_dnd, null);
+        Spinner spType = v.findViewById(R.id.sp_dnd_target_type);
+        View boxMode = v.findViewById(R.id.ll_dnd_target_mode_box);
+        Spinner spMode = v.findViewById(R.id.sp_dnd_target_mode);
+        View boxApp = v.findViewById(R.id.ll_dnd_target_app_box);
+        Spinner spApp = v.findViewById(R.id.sp_dnd_target_app);
+        View boxSender = v.findViewById(R.id.ll_dnd_target_sender_box);
+        EditText etSender = v.findViewById(R.id.et_dnd_target_sender);
+        Button btnPickSender = v.findViewById(R.id.btn_dnd_pick_sender);
+        Spinner spScope = v.findViewById(R.id.sp_dnd_chat_scope);
+
+        ChipGroup cgDur = v.findViewById(R.id.cg_dnd_duration);
+        EditText etCustomMin = v.findViewById(R.id.et_dnd_custom_minutes);
+        Button btnPickUntil = v.findViewById(R.id.btn_dnd_pick_until_time);
+
+        SwitchMaterial swAllowVips = v.findViewById(R.id.sw_dnd_allow_vips);
+        SwitchMaterial swAllowUrgent = v.findViewById(R.id.sw_dnd_allow_urgent);
+        EditText etAllowedSenders = v.findViewById(R.id.et_dnd_allowed_senders);
+        Button btnPickException = v.findViewById(R.id.btn_dnd_pick_exception);
+
+        bindSpinner(spType, new String[]{
+                getString(R.string.dnd_type_global),
+                getString(R.string.dnd_type_mode),
+                getString(R.string.dnd_type_app),
+                getString(R.string.dnd_type_sender)
+        });
+
+        final int[] modeIds = new int[]{
+                PrefsManager.PROFILE_NORMAL, PrefsManager.PROFILE_REPEAT,
+                PrefsManager.PROFILE_WORK, PrefsManager.PROFILE_AFTER_HOURS
+        };
+        bindSpinner(spMode, new String[]{
+                profileDisplayName(PrefsManager.PROFILE_NORMAL),
+                profileDisplayName(PrefsManager.PROFILE_REPEAT),
+                profileDisplayName(PrefsManager.PROFILE_WORK),
+                profileDisplayName(PrefsManager.PROFILE_AFTER_HOURS)
+        });
+
+        String[] appNames = new String[apps.size()];
+        int initAppIdx = 0;
+        for (int i = 0; i < apps.size(); i++) {
+            appNames[i] = apps.get(i).appName;
+            if (apps.get(i).packageName.equals(initialTargetKey)) {
+                initAppIdx = i;
+            }
+        }
+        bindSpinner(spApp, appNames);
+        if (!apps.isEmpty()) spApp.setSelection(initAppIdx);
+
+        bindSpinner(spScope, new String[]{
+                getString(R.string.dnd_scope_all),
+                getString(R.string.dnd_scope_direct),
+                getString(R.string.dnd_scope_group)
+        });
+        spScope.setSelection(Math.min(2, Math.max(0, initialScope)));
+
+        if (initialTargetType == PrefsManager.DND_TARGET_MODE) {
+            int p = parseNonNegInt(initialTargetKey, prefs.getActiveProfile());
+            for (int i = 0; i < modeIds.length; i++) {
+                if (modeIds[i] == p) {
+                    spMode.setSelection(i);
+                    break;
+                }
+            }
+        } else {
+            int curP = prefs.getActiveProfile();
+            for (int i = 0; i < modeIds.length; i++) {
+                if (modeIds[i] == curP) {
+                    spMode.setSelection(i);
+                    break;
+                }
+            }
+        }
+        if (initialTargetType == PrefsManager.DND_TARGET_SENDER && !TextUtils.isEmpty(initialTargetKey)) {
+            etSender.setText(initialTargetKey);
+        }
+
+        swAllowVips.setChecked(prefs.isGlobalDndAllowVips());
+        swAllowUrgent.setChecked(prefs.isGlobalDndAllowUrgent());
+        etAllowedSenders.setText(DndEngine.joinAllowedSenders(prefs.getGlobalDndAllowedSenders()));
+
+        Runnable refreshTargetBoxes = () -> {
+            int pos = spType.getSelectedItemPosition();
+            boxMode.setVisibility(pos == PrefsManager.DND_TARGET_MODE ? View.VISIBLE : View.GONE);
+            boxApp.setVisibility(pos == PrefsManager.DND_TARGET_APP ? View.VISIBLE : View.GONE);
+            boxSender.setVisibility(pos == PrefsManager.DND_TARGET_SENDER ? View.VISIBLE : View.GONE);
+        };
+        spType.setSelection(Math.min(3, Math.max(0, initialTargetType)));
+        refreshTargetBoxes.run();
+        spType.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(android.widget.AdapterView<?> parent, View view, int pos, long id) {
+                refreshTargetBoxes.run();
+                if (pos == PrefsManager.DND_TARGET_MODE) {
+                    PrefsManager.ModeDndConfig mc = prefs.getModeDndConfig(modeIds[spMode.getSelectedItemPosition()]);
+                    swAllowVips.setChecked(mc.allowVips);
+                    swAllowUrgent.setChecked(mc.allowUrgentKeywords);
+                    etAllowedSenders.setText(DndEngine.joinAllowedSenders(mc.allowedSenders));
+                }
+            }
+
+            @Override
+            public void onNothingSelected(android.widget.AdapterView<?> parent) {
+            }
+        });
+
+        btnPickSender.setOnClickListener(view -> showPickContactOrRuleDialog(picked -> etSender.setText(picked)));
+        btnPickException.setOnClickListener(view -> showPickContactOrRuleDialog(picked -> {
+            List<String> cur = DndEngine.parseAllowedSenders(etAllowedSenders.getText().toString());
+            if (!cur.contains(picked)) {
+                cur.add(picked);
+                etAllowedSenders.setText(DndEngine.joinAllowedSenders(cur));
+            }
+        }));
+
+        java.util.Calendar calNow = java.util.Calendar.getInstance();
+        calNow.add(java.util.Calendar.HOUR_OF_DAY, 1);
+        final int[] untilHm = new int[]{calNow.get(java.util.Calendar.HOUR_OF_DAY), 0};
+        Runnable refreshUntilBtn = () -> btnPickUntil.setText(getString(
+                R.string.btn_dnd_pick_until_fmt,
+                String.format(Locale.US, "%02d:%02d", untilHm[0], untilHm[1])
+        ));
+        refreshUntilBtn.run();
+        btnPickUntil.setOnClickListener(view -> showTimePicker(untilHm[0], untilHm[1], (picker, h, m) -> {
+            untilHm[0] = h;
+            untilHm[1] = m;
+            refreshUntilBtn.run();
+        }));
+
+        cgDur.setOnCheckedStateChangeListener((group, checkedIds) -> {
+            int checked = checkedIds.isEmpty() ? R.id.chip_dnd_1h : checkedIds.get(0);
+            etCustomMin.setVisibility(checked == R.id.chip_dnd_custom ? View.VISIBLE : View.GONE);
+            btnPickUntil.setVisibility(checked == R.id.chip_dnd_until ? View.VISIBLE : View.GONE);
+        });
+
+        AlertDialog dlg = newAlertDialogBuilder()
+                .setTitle(R.string.dlg_dnd_title)
+                .setView(v)
+                .setPositiveButton(R.string.btn_save, null)
+                .setNegativeButton(R.string.btn_cancel, null)
+                .create();
+
+        dlg.setOnShowListener(dialogInterface -> dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(btn -> {
+            int targetType = spType.getSelectedItemPosition();
+            String targetKey = "";
+            String targetLabel = getString(R.string.dnd_target_global_label);
+            String pkgFilter = TextUtils.isEmpty(initialPkgFilter) ? "*" : initialPkgFilter;
+
+            if (targetType == PrefsManager.DND_TARGET_MODE) {
+                int pid = modeIds[spMode.getSelectedItemPosition()];
+                targetKey = String.valueOf(pid);
+                targetLabel = profileDisplayName(pid);
+            } else if (targetType == PrefsManager.DND_TARGET_APP) {
+                if (apps.isEmpty()) return;
+                AppRuleEntity app = apps.get(spApp.getSelectedItemPosition());
+                targetKey = app.packageName;
+                targetLabel = app.appName;
+            } else if (targetType == PrefsManager.DND_TARGET_SENDER) {
+                targetKey = etSender.getText().toString().trim();
+                if (targetKey.isEmpty()) {
+                    Toast.makeText(this, R.string.toast_dnd_need_target, Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                targetLabel = targetKey;
+            }
+
+            long nowMs = System.currentTimeMillis();
+            int checkedChip = cgDur.getCheckedChipId();
+            long untilMs;
+            if (checkedChip == R.id.chip_dnd_15m) untilMs = nowMs + 15 * 60_000L;
+            else if (checkedChip == R.id.chip_dnd_30m) untilMs = nowMs + 30 * 60_000L;
+            else if (checkedChip == R.id.chip_dnd_1h) untilMs = nowMs + 60 * 60_000L;
+            else if (checkedChip == R.id.chip_dnd_2h) untilMs = nowMs + 120 * 60_000L;
+            else if (checkedChip == R.id.chip_dnd_4h) untilMs = nowMs + 240 * 60_000L;
+            else if (checkedChip == R.id.chip_dnd_custom) {
+                int mins = parseNonNegInt(etCustomMin.getText().toString(), 0);
+                if (mins <= 0) {
+                    Toast.makeText(this, R.string.toast_dnd_need_minutes, Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                untilMs = nowMs + mins * 60_000L;
+            } else if (checkedChip == R.id.chip_dnd_until) {
+                untilMs = DndEngine.computeNextOccurrenceTimeMs(untilHm[0], untilHm[1], nowMs);
+            } else {
+                untilMs = 0L; // Indefinite until resumed
+            }
+
+            PrefsManager.TimedDndRule rule = new PrefsManager.TimedDndRule();
+            rule.targetType = targetType;
+            rule.targetKey = targetKey;
+            rule.targetLabel = targetLabel;
+            rule.packageFilter = pkgFilter;
+            rule.chatTypeScope = spScope.getSelectedItemPosition();
+            rule.untilMs = untilMs;
+            rule.allowVips = swAllowVips.isChecked();
+            rule.allowUrgentKeywords = swAllowUrgent.isChecked();
+            rule.allowedSenders = DndEngine.parseAllowedSenders(etAllowedSenders.getText().toString());
+            rule.createdAtMs = nowMs;
+
+            if (targetType == PrefsManager.DND_TARGET_GLOBAL) {
+                prefs.setGlobalDndAllowVips(rule.allowVips);
+                prefs.setGlobalDndAllowUrgent(rule.allowUrgentKeywords);
+                prefs.setGlobalDndAllowedSenders(rule.allowedSenders);
+            }
+
+            ProfileController.startTimedDnd(this, rule);
+            Toast.makeText(this, R.string.toast_dnd_activated, Toast.LENGTH_SHORT).show();
+            dlg.dismiss();
+            refreshUi();
+        }));
+        dlg.show();
+    }
+
+    private void showModeDndMatrixDialog() {
+        db.executor().execute(() -> {
+            db.ensureDefaultsSync();
+            List<AppRuleEntity> apps = db.appRuleDao().getAllSync();
+            runOnUiThread(() -> openModeDndMatrixWithApps(apps));
+        });
+    }
+
+    private void openModeDndMatrixWithApps(List<AppRuleEntity> apps) {
+        View v = LayoutInflater.from(dialogContext()).inflate(R.layout.dialog_mode_dnd_config, null);
+        Spinner spProfile = v.findViewById(R.id.sp_mode_dnd_profile);
+        Spinner spDefault = v.findViewById(R.id.sp_mode_dnd_default);
+        SwitchMaterial swAllowVips = v.findViewById(R.id.sw_mode_dnd_allow_vips);
+        SwitchMaterial swAllowUrgent = v.findViewById(R.id.sw_mode_dnd_allow_urgent);
+        EditText etAllowed = v.findViewById(R.id.et_mode_dnd_allowed_senders);
+        Button btnPickAllowed = v.findViewById(R.id.btn_mode_dnd_pick_allowed);
+        LinearLayout llApps = v.findViewById(R.id.ll_mode_dnd_apps);
+
+        final int[] modeIds = new int[]{
+                PrefsManager.PROFILE_NORMAL, PrefsManager.PROFILE_REPEAT,
+                PrefsManager.PROFILE_WORK, PrefsManager.PROFILE_AFTER_HOURS
+        };
+        bindSpinner(spProfile, new String[]{
+                profileDisplayName(PrefsManager.PROFILE_NORMAL),
+                profileDisplayName(PrefsManager.PROFILE_REPEAT),
+                profileDisplayName(PrefsManager.PROFILE_WORK),
+                profileDisplayName(PrefsManager.PROFILE_AFTER_HOURS)
+        });
+        bindSpinner(spDefault, new String[]{
+                getString(R.string.mode_dnd_normal),
+                getString(R.string.mode_dnd_silent),
+                getString(R.string.mode_dnd_hide_vault)
+        });
+
+        Map<Integer, PrefsManager.ModeDndConfig> draftConfigs = new java.util.HashMap<>();
+        for (int pid : modeIds) {
+            draftConfigs.put(pid, prefs.getModeDndConfig(pid));
+        }
+
+        final int[] currentPid = new int[]{prefs.getActiveProfile()};
+        int initSel = 0;
+        for (int i = 0; i < modeIds.length; i++) {
+            if (modeIds[i] == currentPid[0]) {
+                initSel = i;
+                break;
+            }
+        }
+
+        final boolean[] isLoadingMode = new boolean[]{false};
+        Runnable saveCurrentUiToDraft = () -> {
+            PrefsManager.ModeDndConfig cur = draftConfigs.get(currentPid[0]);
+            if (cur == null) return;
+            cur.defaultBehavior = spDefault.getSelectedItemPosition();
+            cur.allowVips = swAllowVips.isChecked();
+            cur.allowUrgentKeywords = swAllowUrgent.isChecked();
+            cur.allowedSenders = DndEngine.parseAllowedSenders(etAllowed.getText().toString());
+        };
+
+        Runnable renderModeFields = () -> {
+            isLoadingMode[0] = true;
+            PrefsManager.ModeDndConfig cfg = draftConfigs.get(currentPid[0]);
+            if (cfg == null) {
+                cfg = new PrefsManager.ModeDndConfig();
+                cfg.profileId = currentPid[0];
+                draftConfigs.put(currentPid[0], cfg);
+            }
+            spDefault.setSelection(Math.min(2, Math.max(0, cfg.defaultBehavior)));
+            swAllowVips.setChecked(cfg.allowVips);
+            swAllowUrgent.setChecked(cfg.allowUrgentKeywords);
+            etAllowed.setText(DndEngine.joinAllowedSenders(cfg.allowedSenders));
+
+            llApps.removeAllViews();
+            float d = getResources().getDisplayMetrics().density;
+            int pad = Math.round(10 * d);
+            for (AppRuleEntity app : apps) {
+                PrefsManager.ModeAppDndSetting setting = cfg.appSettings.computeIfAbsent(
+                        app.packageName, k -> new PrefsManager.ModeAppDndSetting());
+
+                LinearLayout card = new LinearLayout(dialogContext());
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setBackgroundResource(R.drawable.bg_dialog_input);
+                card.setPadding(pad, pad, pad, pad);
+                LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                cardLp.bottomMargin = Math.round(8 * d);
+                card.setLayoutParams(cardLp);
+
+                TextView tvName = new TextView(dialogContext());
+                tvName.setText(app.appName);
+                tvName.setTextColor(getColor(R.color.text_primary));
+                tvName.setTextSize(14f);
+                tvName.setTypeface(null, android.graphics.Typeface.BOLD);
+                card.addView(tvName);
+
+                card.addView(buildModeAppStateRow(false, setting));
+                card.addView(buildModeAppStateRow(true, setting));
+                llApps.addView(card);
+            }
+            isLoadingMode[0] = false;
+        };
+
+        spProfile.setSelection(initSel);
+        renderModeFields.run();
+        spProfile.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(android.widget.AdapterView<?> parent, View view, int pos, long id) {
+                if (isLoadingMode[0]) return;
+                int nextPid = modeIds[pos];
+                if (nextPid != currentPid[0]) {
+                    saveCurrentUiToDraft.run();
+                    currentPid[0] = nextPid;
+                    renderModeFields.run();
+                }
+            }
+
+            @Override
+            public void onNothingSelected(android.widget.AdapterView<?> parent) {
+            }
+        });
+
+        btnPickAllowed.setOnClickListener(view -> showPickContactOrRuleDialog(picked -> {
+            List<String> cur = DndEngine.parseAllowedSenders(etAllowed.getText().toString());
+            if (!cur.contains(picked)) {
+                cur.add(picked);
+                etAllowed.setText(DndEngine.joinAllowedSenders(cur));
+            }
+        }));
+
+        newAlertDialogBuilder()
+                .setTitle(R.string.dlg_mode_dnd_title)
+                .setView(v)
+                .setPositiveButton(R.string.btn_save, (d, w) -> {
+                    saveCurrentUiToDraft.run();
+                    prefs.setModeDndConfigs(draftConfigs);
+                    PersistentRepeatForegroundService.stopSessionsSilencedByDnd(this);
+                    WearDataLayerManager.syncStateAsync(this);
+                    refreshUi();
+                    Toast.makeText(this, R.string.toast_saved, Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton(R.string.btn_cancel, null)
+                .show();
+    }
+
+    private LinearLayout buildModeAppStateRow(boolean isGroup, PrefsManager.ModeAppDndSetting setting) {
+        LinearLayout row = new LinearLayout(dialogContext());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        int topPad = Math.round(4 * getResources().getDisplayMetrics().density);
+        row.setPadding(0, topPad, 0, topPad);
+
+        TextView tvType = new TextView(dialogContext());
+        tvType.setText(isGroup ? R.string.ah_type_group : R.string.ah_type_direct);
+        tvType.setTextColor(getColor(R.color.text_primary));
+        tvType.setTextSize(13f);
+        tvType.setMinWidth(Math.round(58 * getResources().getDisplayMetrics().density));
+
+        Spinner spState = new Spinner(dialogContext());
+        spState.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        bindSpinner(spState, new String[]{
+                getString(R.string.mode_dnd_follow),
+                getString(R.string.mode_dnd_silent),
+                getString(R.string.mode_dnd_hide_vault),
+                getString(R.string.mode_dnd_always_alert)
+        });
+        spState.setSelection(Math.min(3, Math.max(0, isGroup ? setting.groupState : setting.directState)));
+        spState.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(android.widget.AdapterView<?> parent, View view, int pos, long id) {
+                if (isGroup) setting.groupState = pos;
+                else setting.directState = pos;
+            }
+
+            @Override
+            public void onNothingSelected(android.widget.AdapterView<?> parent) {
+            }
+        });
+
+        row.addView(tvType);
+        row.addView(spState);
+        return row;
+    }
+
+    private void showPickContactOrRuleDialog(java.util.function.Consumer<String> onPicked) {
+        db.executor().execute(() -> {
+            List<SenderRuleEntity> existingRules = db.senderRuleDao().getAllSync();
+            List<ActionCache.CachedActions> recent = ActionCache.getRecentContacts();
+            java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>();
+            for (SenderRuleEntity sr : existingRules) {
+                if (!TextUtils.isEmpty(sr.senderOrChatName)) {
+                    names.add(sr.senderOrChatName.trim());
+                }
+            }
+            for (ActionCache.CachedActions c : recent) {
+                String label = c.isGroup ? c.conversationTitle : c.senderName;
+                if (!TextUtils.isEmpty(label)) {
+                    names.add(label.trim());
+                }
+            }
+            String[] items = names.toArray(new String[0]);
+            runOnUiThread(() -> {
+                if (items.length == 0) {
+                    Toast.makeText(this, R.string.toast_no_recent_contacts, Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                newAlertDialogBuilder()
+                        .setTitle(R.string.dlg_pick_allowed_title)
+                        .setItems(items, (d, idx) -> {
+                            if (onPicked != null) onPicked.accept(items[idx]);
+                        })
+                        .show();
+            });
+        });
     }
 
     private boolean isNotificationListenerEnabled() {

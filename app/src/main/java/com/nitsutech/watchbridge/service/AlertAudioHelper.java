@@ -14,6 +14,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
@@ -38,8 +39,8 @@ public class AlertAudioHelper {
     }
 
     public static void playPhoneAlert(Context context, int phoneSoundMode, boolean escalated) {
-        if (phoneSoundMode == 0 && !escalated) {
-            return; // Watch Only
+        if (phoneSoundMode == 0) {
+            return; // Watch Only: keep phone completely silent even on escalation
         }
         vibratePhone(context, escalated);
 
@@ -64,7 +65,19 @@ public class AlertAudioHelper {
             long[] pattern = strong
                     ? new long[]{0, 450, 140, 450, 140, 550}
                     : new long[]{0, 220, 100, 220};
-            vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1));
+            VibrationEffect effect = VibrationEffect.createWaveform(pattern, -1);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                VibrationAttributes attrs = new VibrationAttributes.Builder()
+                        .setUsage(strong ? VibrationAttributes.USAGE_ALARM : VibrationAttributes.USAGE_NOTIFICATION)
+                        .build();
+                vibrator.vibrate(effect, attrs);
+            } else {
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(strong ? AudioAttributes.USAGE_ALARM : AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build();
+                vibrator.vibrate(effect, attrs);
+            }
         } catch (Exception ignored) {
         }
     }

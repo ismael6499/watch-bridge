@@ -1,0 +1,261 @@
+package com.nitsutech.watchbridge;
+
+import com.nitsutech.watchbridge.data.AppDatabase;
+import com.nitsutech.watchbridge.data.AppRuleEntity;
+import com.nitsutech.watchbridge.data.PrefsManager;
+import com.nitsutech.watchbridge.data.SenderRuleEntity;
+import com.nitsutech.watchbridge.engine.DndEngine;
+import com.nitsutech.watchbridge.engine.ParsedMessage;
+
+import org.junit.Test;
+
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.List;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+public class DndEngineTest {
+
+    private static ParsedMessage msg(String pkg, String sender, String title, boolean isGroup, boolean isCall) {
+        ParsedMessage m = new ParsedMessage();
+        m.packageName = pkg;
+        m.senderName = sender;
+        m.conversationTitle = title;
+        m.isGroup = isGroup;
+        m.isIncomingCall = isCall;
+        return m;
+    }
+
+    private static AppRuleEntity appRule(String pkg, String name) {
+        return new AppRuleEntity(pkg, name, true, true, true, 12, 0, true, false, 20, 0, 1, 0);
+    }
+
+    @Test
+    public void globalTimedDndHonorsVipUrgentSpecialExceptionsAndExpiration() {
+        long now = 1_000_000L;
+        PrefsManager.TimedDndRule global = new PrefsManager.TimedDndRule();
+        global.targetType = PrefsManager.DND_TARGET_GLOBAL;
+        global.untilMs = now + 60_000L;
+        global.allowVips = true;
+        global.allowUrgentKeywords = false;
+        global.allowedSenders = Collections.singletonList("Mama");
+
+        List<PrefsManager.TimedDndRule> active = Collections.singletonList(global);
+        AppRuleEntity wa = appRule(AppDatabase.PKG_WHATSAPP, "WhatsApp");
+
+        // Regular contact -> silenced
+        DndEngine.DndResolution r1 = DndEngine.resolve(
+                msg(AppDatabase.PKG_WHATSAPP, "Carlos", "Carlos", false, false),
+                wa, null, false, false, PrefsManager.PROFILE_NORMAL,
+                active, null, null, null, false, 18, 0, 9, 0, true, now);
+        assertTrue(r1.silenceOnWatch);
+
+        // VIP when allowVips=true -> breaks through
+        DndEngine.DndResolution r2 = DndEngine.resolve(
+                msg(AppDatabase.PKG_WHATSAPP, "Jefe", "Jefe", false, false),
+                wa, null, true, false, PrefsManager.PROFILE_NORMAL,
+                active, null, null, null, false, 18, 0, 9, 0, true, now);
+        assertFalse(r2.silenceOnWatch);
+
+        // Urgent keyword when allowUrgentKeywords=false -> silenced
+        DndEngine.DndResolution r3 = DndEngine.resolve(
+                msg(AppDatabase.PKG_WHATSAPP, "Carlos", "Carlos", false, false),
+                wa, null, false, true, PrefsManager.PROFILE_NORMAL,
+                active, null, null, null, false, 18, 0, 9, 0, true, now);
+        assertTrue(r3.silenceOnWatch);
+
+        // Flip allowVips=false, keep Mama as special allowed sender -> VIP blocked, Mama allowed
+        global.allowVips = false;
+        DndEngine.DndResolution r4 = DndEngine.resolve(
+                msg(AppDatabase.PKG_WHATSAPP, "Jefe", "Jefe", false, false),
+                wa, null, true, false, PrefsManager.PROFILE_NORMAL,
+                active, null, null, null, false, 18, 0, 9, 0, true, now);
+        assertTrue(r4.silenceOnWatch);
+
+        DndEngine.DndResolution r5 = DndEngine.resolve(
+                msg(AppDatabase.PKG_WHATSAPP, "Mama", "Mama", false, false),
+                wa, null, false, false, PrefsManager.PROFILE_NORMAL,
+                active, null, null, null, false, 18, 0, 9, 0, true, now);
+        assertFalse(r5.silenceOnWatch);
+
+        // Incoming call during DND (non-VIP) -> silenced
+        DndEngine.DndResolution rCall = DndEngine.resolve(
+                msg(AppDatabase.PKG_WHATSAPP, "Carlos", "Carlos", false, true),
+                wa, null, false, false, PrefsManager.PROFILE_NORMAL,
+                active, null, null, null, false, 18, 0, 9, 0, true, now);
+        assertTrue(rCall.silenceOnWatch);
+
+        // After expiration -> resumes normal alerts
+        DndEngine.DndResolution rExpired = DndEngine.resolve(
+                msg(AppDatabase.PKG_WHATSAPP, "Carlos", "Carlos", false, false),
+                wa, null, false, false, PrefsManager.PROFILE_NORMAL,
+                active, null, null, null, false, 18, 0, 9, 0, true, now + 60_000L);
+        assertFalse(rExpired.silenceOnWatch);
+    }
+
+    @Test
+    public void timedModeAndPerAppChatTypeScopingWork() {
+        long now = 2_000_000L;
+        PrefsManager.TimedDndRule workDnd = new PrefsManager.TimedDndRule();
+        workDnd.targetType = PrefsManager.DND_TARGET_MODE;
+        workDnd.targetKey = String.valueOf(PrefsManager.PROFILE_WORK);
+        workDnd.untilMs = 0L; // indefinite
+        workDnd.allowVips = false;
+
+        PrefsManager.TimedDndRule waGroupsDnd = new PrefsManager.TimedDndRule();
+        waGroupsDnd.targetType = PrefsManager.DND_TARGET_APP;
+        waGroupsDnd.targetKey = AppDatabase.PKG_WHATSAPP;
+        waGroupsDnd.chatTypeScope = PrefsManager.DND_SCOPE_GROUP;
+        waGroupsDnd.untilMs = now + 120_000L;
+        waGroupsDnd.allowVips = true;
+
+        List<PrefsManager.TimedDndRule> active = new ArrayList<>();
+        active.add(workDnd);
+        active.add(waGroupsDnd);
+
+        AppRuleEntity wa = appRule(AppDatabase.PKG_WHATSAPP, "WhatsApp");
+        AppRuleEntity teams = appRule(AppDatabase.PKG_TEAMS, "Teams");
+
+        // In Normal mode: WA 1-on-1 rings, WA Group is silenced, Teams 1-on-1 rings
+        assertFalse(DndEngine.resolve(
+                msg(AppDatabase.PKG_WHATSAPP, "Ana", "Ana", false, false),
+                wa, null, false, false, PrefsManager.PROFILE_NORMAL,
+                active, null, null, null, false, 18, 0, 9, 0, true, now).silenceOnWatch);
+        assertTrue(DndEngine.resolve(
+                msg(AppDatabase.PKG_WHATSAPP, "Ana", "Familia", true, false),
+                wa, null, false, false, PrefsManager.PROFILE_NORMAL,
+                active, null, null, null, false, 18, 0, 9, 0, true, now).silenceOnWatch);
+        assertFalse(DndEngine.resolve(
+                msg(AppDatabase.PKG_TEAMS, "Luis", "Luis", false, false),
+                teams, null, false, false, PrefsManager.PROFILE_NORMAL,
+                active, null, null, null, false, 18, 0, 9, 0, true, now).silenceOnWatch);
+
+        // Switch to Work mode -> Work DND applies to Teams too
+        assertTrue(DndEngine.resolve(
+                msg(AppDatabase.PKG_TEAMS, "Luis", "Luis", false, false),
+                teams, null, false, false, PrefsManager.PROFILE_WORK,
+                active, null, null, null, false, 18, 0, 9, 0, true, now).silenceOnWatch);
+    }
+
+    @Test
+    public void strictPrecedenceAndReverseAlwaysAlertOverrides() {
+        long now = 3_000_000L;
+        PrefsManager.TimedDndRule global = new PrefsManager.TimedDndRule();
+        global.targetType = PrefsManager.DND_TARGET_GLOBAL;
+        global.untilMs = 0L;
+        global.allowVips = false;
+
+        PrefsManager.TimedDndRule senderDnd = new PrefsManager.TimedDndRule();
+        senderDnd.targetType = PrefsManager.DND_TARGET_SENDER;
+        senderDnd.targetKey = "Pedro";
+        senderDnd.packageFilter = "*";
+        senderDnd.untilMs = now + 60_000L;
+
+        List<PrefsManager.TimedDndRule> active = Collections.singletonList(global);
+        AppRuleEntity teams = appRule(AppDatabase.PKG_TEAMS, "Teams");
+
+        // SenderRule silentWatchMode=3 ("Always Alert") breaks through Global DND even with allowVips=false
+        SenderRuleEntity bossAlways = new SenderRuleEntity();
+        bossAlways.senderOrChatName = "Boss";
+        bossAlways.silentWatchMode = 3;
+        DndEngine.DndResolution resBoss = DndEngine.resolve(
+                msg(AppDatabase.PKG_TEAMS, "Boss", "Boss", false, false),
+                teams, bossAlways, false, false, PrefsManager.PROFILE_NORMAL,
+                active, null, null, null, false, 18, 0, 9, 0, true, now);
+        assertTrue(resBoss.forcedAlert);
+        assertFalse(resBoss.silenceOnWatch);
+
+        // App silentWatchMode=3 ("Always Alert") overrides Global DND for 1-on-1 while Groups remain silenced
+        teams.silentWatchMode = 3;
+        assertFalse(DndEngine.resolve(
+                msg(AppDatabase.PKG_TEAMS, "Laura", "Laura", false, false),
+                teams, null, false, false, PrefsManager.PROFILE_NORMAL,
+                active, null, null, null, false, 18, 0, 9, 0, true, now).silenceOnWatch);
+        assertTrue(DndEngine.resolve(
+                msg(AppDatabase.PKG_TEAMS, "Laura", "Deploys", true, false),
+                teams, null, false, false, PrefsManager.PROFILE_NORMAL,
+                active, null, null, null, false, 18, 0, 9, 0, true, now).silenceOnWatch);
+
+        // Explicit Timed Sender DND silences Pedro even if Teams 1-on-1 is set to Always Alert (Sender > App)
+        assertTrue(DndEngine.resolve(
+                msg(AppDatabase.PKG_TEAMS, "Pedro", "Pedro", false, false),
+                teams, null, false, false, PrefsManager.PROFILE_NORMAL,
+                Collections.singletonList(senderDnd), null, null, null, false, 18, 0, 9, 0, true, now).silenceOnWatch);
+    }
+
+    @Test
+    public void perModeFixedMatrixAndAfterHoursThreeStateBehavior() {
+        Calendar cal = Calendar.getInstance();
+        cal.set(2026, Calendar.DECEMBER, 2, 19, 30, 0);
+        long t1930 = cal.getTimeInMillis();
+
+        AppRuleEntity teams = appRule(AppDatabase.PKG_TEAMS, "Teams");
+        AppRuleEntity wa = appRule(AppDatabase.PKG_WHATSAPP, "WhatsApp");
+
+        // Mode Work config: default SILENT, Teams 1-on-1 ALWAYS_ALERT (reverse!)
+        PrefsManager.ModeDndConfig workCfg = new PrefsManager.ModeDndConfig();
+        workCfg.profileId = PrefsManager.PROFILE_WORK;
+        workCfg.defaultBehavior = PrefsManager.MODE_DND_SILENT;
+        workCfg.allowVips = true;
+        PrefsManager.ModeAppDndSetting teamsSetting = new PrefsManager.ModeAppDndSetting();
+        teamsSetting.directState = PrefsManager.MODE_DND_ALWAYS_ALERT;
+        teamsSetting.groupState = PrefsManager.MODE_DND_SILENT;
+        workCfg.appSettings.put(AppDatabase.PKG_TEAMS, teamsSetting);
+
+        assertFalse(DndEngine.resolve(
+                msg(AppDatabase.PKG_TEAMS, "Dev", "Dev", false, false),
+                teams, null, false, false, PrefsManager.PROFILE_WORK,
+                null, workCfg, null, null, false, 18, 0, 9, 0, true, t1930).silenceOnWatch);
+        assertTrue(DndEngine.resolve(
+                msg(AppDatabase.PKG_WHATSAPP, "Amigo", "Amigo", false, false),
+                wa, null, false, false, PrefsManager.PROFILE_WORK,
+                null, workCfg, null, null, false, 18, 0, 9, 0, true, t1930).silenceOnWatch);
+
+        // After-Hours 3-state: 1-on-1 = DND_SILENT (arrives silently on Watch), Groups = HIDE_VAULT
+        PrefsManager.AfterHoursAppRule ahRule = new PrefsManager.AfterHoursAppRule();
+        ahRule.setEffectiveBehavior(false, PrefsManager.AH_BEHAVIOR_DND_SILENT);
+        ahRule.setEffectiveBehavior(true, PrefsManager.AH_BEHAVIOR_HIDE_VAULT);
+
+        DndEngine.DndResolution ahDirect = DndEngine.resolve(
+                msg(AppDatabase.PKG_TEAMS, "Dev", "Dev", false, false),
+                teams, null, false, false, PrefsManager.PROFILE_AFTER_HOURS,
+                null, null, null, ahRule, true, 18, 0, 9, 0, true, t1930);
+        assertTrue(ahDirect.silenceOnWatch);
+        assertFalse(ahDirect.hideAfterHoursVault);
+
+        DndEngine.DndResolution ahGroup = DndEngine.resolve(
+                msg(AppDatabase.PKG_TEAMS, "Dev", "Canal", true, false),
+                teams, null, false, false, PrefsManager.PROFILE_AFTER_HOURS,
+                null, null, null, ahRule, true, 18, 0, 9, 0, true, t1930);
+        assertTrue(ahGroup.hideAfterHoursVault);
+        assertFalse(ahGroup.silenceOnWatch);
+    }
+
+    @Test
+    public void computeNextOccurrenceRollsToTomorrowWhenTimeAlreadyPassed() {
+        Calendar cal = Calendar.getInstance();
+        cal.set(2026, Calendar.DECEMBER, 2, 15, 0, 0);
+        cal.set(Calendar.MILLISECOND, 0);
+        long now = cal.getTimeInMillis();
+
+        // 18:30 -> same day (Dec 2)
+        long sameDay = DndEngine.computeNextOccurrenceTimeMs(18, 30, now);
+        Calendar c1 = Calendar.getInstance();
+        c1.setTimeInMillis(sameDay);
+        assertEquals(2, c1.get(Calendar.DAY_OF_MONTH));
+        assertEquals(18, c1.get(Calendar.HOUR_OF_DAY));
+        assertEquals(30, c1.get(Calendar.MINUTE));
+
+        // 09:00 -> next day (Dec 3)
+        long nextDay = DndEngine.computeNextOccurrenceTimeMs(9, 0, now);
+        Calendar c2 = Calendar.getInstance();
+        c2.setTimeInMillis(nextDay);
+        assertEquals(3, c2.get(Calendar.DAY_OF_MONTH));
+        assertEquals(9, c2.get(Calendar.HOUR_OF_DAY));
+        assertEquals(0, c2.get(Calendar.MINUTE));
+    }
+}

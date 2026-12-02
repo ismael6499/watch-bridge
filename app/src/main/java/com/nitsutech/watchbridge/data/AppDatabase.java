@@ -14,7 +14,7 @@ import java.util.concurrent.Executors;
 
 @Database(
         entities = {AppRuleEntity.class, SenderRuleEntity.class, ChatMessageEntity.class},
-        version = 5,
+        version = 7,
         exportSchema = false
 )
 public abstract class AppDatabase extends RoomDatabase {
@@ -64,6 +64,29 @@ public abstract class AppDatabase extends RoomDatabase {
         }
     };
 
+    private static final Migration MIGRATION_5_6 = new Migration(5, 6) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase db) {
+            db.execSQL("ALTER TABLE app_rules ADD COLUMN groupSilentWatchMode INTEGER NOT NULL DEFAULT 0");
+            db.execSQL("ALTER TABLE app_rules ADD COLUMN groupSilentStartHour INTEGER NOT NULL DEFAULT 9");
+            db.execSQL("ALTER TABLE app_rules ADD COLUMN groupSilentStartMin INTEGER NOT NULL DEFAULT 0");
+            db.execSQL("ALTER TABLE app_rules ADD COLUMN groupSilentEndHour INTEGER NOT NULL DEFAULT 18");
+            db.execSQL("ALTER TABLE app_rules ADD COLUMN groupSilentEndMin INTEGER NOT NULL DEFAULT 0");
+            db.execSQL("ALTER TABLE app_rules ADD COLUMN groupSilentDaysMask INTEGER NOT NULL DEFAULT 127");
+            db.execSQL("UPDATE app_rules SET groupSilentWatchMode = silentWatchMode, groupSilentStartHour = silentStartHour, groupSilentStartMin = silentStartMin, groupSilentEndHour = silentEndHour, groupSilentEndMin = silentEndMin, groupSilentDaysMask = silentDaysMask");
+        }
+    };
+
+    private static final Migration MIGRATION_6_7 = new Migration(6, 7) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase db) {
+            db.execSQL("ALTER TABLE app_rules ADD COLUMN silentAllowVips INTEGER NOT NULL DEFAULT 1");
+            db.execSQL("ALTER TABLE app_rules ADD COLUMN silentAllowUrgent INTEGER NOT NULL DEFAULT 1");
+            db.execSQL("ALTER TABLE app_rules ADD COLUMN silentAllowedSenders TEXT DEFAULT ''");
+            db.execSQL("ALTER TABLE sender_rules ADD COLUMN silentAllowUrgent INTEGER NOT NULL DEFAULT 1");
+        }
+    };
+
     public static AppDatabase getInstance(Context context) {
         if (instance == null) {
             synchronized (AppDatabase.class) {
@@ -73,7 +96,7 @@ public abstract class AppDatabase extends RoomDatabase {
                                     AppDatabase.class,
                                     "watchbridge.db"
                             )
-                            .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                            .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                             .fallbackToDestructiveMigration()
                             .build();
                 }

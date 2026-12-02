@@ -38,6 +38,8 @@ public class WearProtocol {
     public static final String CMD_ANSWER_CALL = "ANSWER_CALL";
     public static final String CMD_DECLINE_CALL = "DECLINE_CALL";
     public static final String CMD_EXEC_CUSTOM_ACTION = "EXEC_CUSTOM_ACTION";
+    public static final String CMD_START_TIMED_DND = "START_TIMED_DND";
+    public static final String CMD_RESUME_DND = "RESUME_DND";
 
     public static final int KIND_CHAT = 0;
     public static final int KIND_EVENT = 1;
@@ -47,15 +49,30 @@ public class WearProtocol {
         public int activeProfile;
         public long repeatEndTimeMs;
         public int defaultRepeatDurationMin;
+        public int defaultSnoozeMinutes = 3;
         public int phoneBatteryPct;
         public int phoneRingerMode;
         public int activeAlertCount;
         public boolean isFindingPhone;
         public String ttsLanguage = "es";
         public long syncedAtMs;
+        public boolean globalDndAllowVips = true;
+        public boolean globalDndAllowUrgent = false;
+        public List<TimedDndDto> activeDnds = new ArrayList<>();
         public List<AppRuleDto> appRules = new ArrayList<>();
         public List<ConversationDto> conversations = new ArrayList<>();
         public List<MessageDto> deletedVault = new ArrayList<>();
+    }
+
+    public static class TimedDndDto {
+        public String id;
+        public int targetType;
+        public String targetKey;
+        public String targetLabel;
+        public int chatTypeScope;
+        public long untilMs;
+        public boolean allowVips;
+        public boolean allowUrgentKeywords;
     }
 
     public static class AppRuleDto {
@@ -149,6 +166,10 @@ public class WearProtocol {
         public String replyText;
         public int valueInt;
         public boolean valueBool;
+        public long untilMs;
+        public int chatTypeScope;
+        public boolean allowUrgent;
+        public String dndRuleId;
     }
 
     public static class AudioTransferHeader {

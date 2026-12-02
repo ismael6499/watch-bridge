@@ -33,6 +33,7 @@ import com.nitsutech.watchbridge.widget.BridgeWidgetUpdater;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Single unified controller for Profile switching, Reply execution, Mark Read, Snooze, Mute, VIP,
@@ -64,6 +65,34 @@ public class ProfileController {
             }
         }
 
+        PersistentRepeatForegroundService.stopSessionsSilencedByDnd(context);
+        BridgeWidgetUpdater.updateAllWidgets(context);
+        WearDataLayerManager.syncStateAsync(context);
+        context.sendBroadcast(new Intent(PersistentRepeatForegroundService.ACTION_STATE_BROADCAST)
+                .setPackage(context.getPackageName()));
+    }
+
+    public static void startTimedDnd(Context context, PrefsManager.TimedDndRule rule) {
+        if (context == null || rule == null) return;
+        PrefsManager prefs = new PrefsManager(context);
+        prefs.upsertTimedDndRule(rule);
+        ScheduleAndTimerReceiver.scheduleNextDndExpirationAlarm(context, prefs);
+        PersistentRepeatForegroundService.stopSessionsSilencedByDnd(context);
+        BridgeWidgetUpdater.updateAllWidgets(context);
+        WearDataLayerManager.syncStateAsync(context);
+        context.sendBroadcast(new Intent(PersistentRepeatForegroundService.ACTION_STATE_BROADCAST)
+                .setPackage(context.getPackageName()));
+    }
+
+    public static void resumeDndRule(Context context, String ruleId) {
+        if (context == null) return;
+        PrefsManager prefs = new PrefsManager(context);
+        if ("ALL".equals(ruleId) || TextUtils.isEmpty(ruleId)) {
+            prefs.clearAllTimedDndRules();
+        } else {
+            prefs.removeTimedDndRule(ruleId);
+        }
+        ScheduleAndTimerReceiver.scheduleNextDndExpirationAlarm(context, prefs);
         BridgeWidgetUpdater.updateAllWidgets(context);
         WearDataLayerManager.syncStateAsync(context);
         context.sendBroadcast(new Intent(PersistentRepeatForegroundService.ACTION_STATE_BROADCAST)
@@ -696,5 +725,301 @@ public class ProfileController {
         float centerY = 120f - (fm.ascent + fm.descent) / 2f;
         canvas.drawText("#" + index, 120f, centerY, textPaint);
         return bmp;
+    }
+
+    public static void triggerTestAppMessage(Context context, AppRuleEntity ruleSnapshot, boolean isGroup,
+                                             java.util.function.Consumer<String> onResult) {
+        triggerTestAppMessage(context, ruleSnapshot, isGroup, null, onResult);
+    }
+
+    public static void triggerTestAppMessage(Context context, AppRuleEntity ruleSnapshot, boolean isGroup,
+                                             PrefsManager.AfterHoursAppRule ahOverride,
+                                             java.util.function.Consumer<String> onResult) {
+        AppDatabase db = AppDatabase.getInstance(context);
+        PrefsManager prefs = new PrefsManager(context);
+        db.executor().execute(() -> {
+            db.ensureDefaultsSync();
+            long now = System.currentTimeMillis();
+            AppRuleEntity appRule = ruleSnapshot != null
+                    ? ruleSnapshot
+                    : db.appRuleDao().getByPackageSync(AppDatabase.PKG_TEAMS);
+            if (appRule == null) {
+                if (onResult != null) onResult.accept(context.getString(R.string.toast_test_app_blocked_disabled));
+                return;
+            }
+
+            String convKey = "test-app|" + appRule.packageName + "|" + (isGroup ? "grp" : "dm");
+            ParsedMessage parsed = new ParsedMessage();
+            parsed.conversationKey = convKey;
+            parsed.packageName = appRule.packageName;
+            parsed.appLabel = appRule.appName;
+            parsed.conversationTitle = isGroup
+                    ? context.getString(R.string.test_app_group_title_fmt, appRule.appName)
+                    : context.getString(R.string.test_app_direct_title_fmt, appRule.appName);
+            parsed.senderName = isGroup
+                    ? context.getString(R.string.test_app_group_sender)
+                    : context.getString(R.string.test_app_direct_sender);
+            parsed.messageText = isGroup
+                    ? context.getString(R.string.test_app_group_body)
+                    : context.getString(R.string.test_app_direct_body);
+            parsed.timestamp = now;
+            parsed.isGroup = isGroup;
+            parsed.isIncomingCall = false;
+            parsed.isSourceSilent = false;
+            parsed.notificationKind = com.nitsutech.watchbridge.wear.WearProtocol.KIND_CHAT;
+            parsed.canReply = true;
+            parsed.canMarkRead = true;
+
+            List<SenderRuleEntity> senderRules = db.senderRuleDao().getAllSync();
+            dispatchSimulatedMessage(context, db, prefs, appRule, senderRules, parsed, null, ahOverride, onResult);
+        });
+    }
+
+    public static void triggerTestSenderRule(Context context, SenderRuleEntity ruleSnapshot,
+                                             java.util.function.Consumer<String> onResult) {
+        if (ruleSnapshot == null || ruleSnapshot.senderOrChatName == null
+                || ruleSnapshot.senderOrChatName.trim().isEmpty()) {
+            if (onResult != null) onResult.accept(context.getString(R.string.toast_test_sender_need_name));
+            return;
+        }
+        AppDatabase db = AppDatabase.getInstance(context);
+        PrefsManager prefs = new PrefsManager(context);
+        db.executor().execute(() -> {
+            db.ensureDefaultsSync();
+            long now = System.currentTimeMillis();
+
+            AppRuleEntity appRule = null;
+            if ("*".equals(ruleSnapshot.packageFilter)) {
+                for (AppRuleEntity r : db.appRuleDao().getAllSync()) {
+                    if (r.enabled) {
+                        appRule = r;
+                        break;
+                    }
+                }
+                if (appRule == null) {
+                    appRule = db.appRuleDao().getByPackageSync(AppDatabase.PKG_WHATSAPP);
+                }
+            } else {
+                appRule = db.appRuleDao().getByPackageSync(ruleSnapshot.packageFilter);
+                if (appRule == null) {
+                    String pkg = ruleSnapshot.packageFilter;
+                    appRule = new AppRuleEntity(pkg, pkg, true,
+                            true, true, 12, 0,
+                            true, false, 20, 0,
+                            1, 0);
+                }
+            }
+            if (appRule == null) {
+                if (onResult != null) onResult.accept(context.getString(R.string.toast_test_app_blocked_disabled));
+                return;
+            }
+
+            boolean isGroup = ruleSnapshot.chatTypeFilter == 2;
+            String cleanName = ruleSnapshot.senderOrChatName.trim();
+            String convKey = "test-sender|" + appRule.packageName + "|"
+                    + cleanName.toLowerCase(Locale.ROOT) + "|" + (isGroup ? "grp" : "dm");
+
+            ParsedMessage parsed = new ParsedMessage();
+            parsed.conversationKey = convKey;
+            parsed.packageName = appRule.packageName;
+            parsed.appLabel = appRule.appName;
+            parsed.conversationTitle = cleanName;
+            parsed.senderName = cleanName;
+            parsed.messageText = context.getString(R.string.test_sender_body_fmt, cleanName);
+            parsed.timestamp = now;
+            parsed.isGroup = isGroup;
+            parsed.isIncomingCall = false;
+            parsed.isSourceSilent = false;
+            parsed.notificationKind = com.nitsutech.watchbridge.wear.WearProtocol.KIND_CHAT;
+            parsed.canReply = true;
+            parsed.canMarkRead = true;
+
+            List<SenderRuleEntity> existingRules = db.senderRuleDao().getAllSync();
+            List<SenderRuleEntity> senderRules = new ArrayList<>();
+            boolean replaced = false;
+            for (SenderRuleEntity sr : existingRules) {
+                if (ruleSnapshot.id > 0 && sr.id == ruleSnapshot.id) {
+                    senderRules.add(ruleSnapshot);
+                    replaced = true;
+                } else {
+                    senderRules.add(sr);
+                }
+            }
+            if (!replaced) {
+                senderRules.add(0, ruleSnapshot);
+            }
+
+            dispatchSimulatedMessage(context, db, prefs, appRule, senderRules, parsed, ruleSnapshot, null, onResult);
+        });
+    }
+
+    private static void dispatchSimulatedMessage(
+            Context context,
+            AppDatabase db,
+            PrefsManager prefs,
+            AppRuleEntity appRule,
+            List<SenderRuleEntity> senderRules,
+            ParsedMessage parsed,
+            SenderRuleEntity testedSenderRule,
+            PrefsManager.AfterHoursAppRule ahOverride,
+            java.util.function.Consumer<String> onResult
+    ) {
+        long now = parsed.timestamp;
+        String convKey = parsed.conversationKey;
+        boolean isGroup = parsed.isGroup;
+
+        int appColor = 0;
+        if (AppDatabase.PKG_TEAMS.equals(parsed.packageName)) appColor = 0xFF7F85F5;
+        else if (AppDatabase.PKG_WHATSAPP.equals(parsed.packageName)
+                || AppDatabase.PKG_WHATSAPP_BUSINESS.equals(parsed.packageName)) appColor = 0xFF21C063;
+
+        RuleEvaluator.Decision decision = RuleEvaluator.evaluate(
+                context, parsed, appRule, senderRules, prefs, now, true, ahOverride);
+
+        if (!decision.shouldBridge && !decision.coalescedByCooldown) {
+            String blockedMsg;
+            if (decision.suppressedAfterHours) {
+                ChatMessageEntity entity = new ChatMessageEntity();
+                entity.conversationKey = convKey;
+                entity.packageName = parsed.packageName;
+                entity.appLabel = parsed.appLabel;
+                entity.conversationTitle = parsed.conversationTitle;
+                entity.senderName = parsed.senderName;
+                entity.messageText = parsed.messageText;
+                entity.timestamp = now;
+                entity.isGroup = isGroup;
+                entity.isDismissed = true;
+                entity.isAfterHoursMuted = true;
+                db.chatMessageDao().insert(entity);
+                blockedMsg = context.getString(R.string.toast_test_app_blocked_after_hours);
+            } else if (testedSenderRule != null && testedSenderRule.actionMode == 2 && !testedSenderRule.isVip) {
+                blockedMsg = context.getString(R.string.toast_test_sender_muted);
+            } else if (prefs.getActiveProfile() == PrefsManager.PROFILE_WORK
+                    && isGroup && prefs.isWorkMuteGroupsEnabled()) {
+                blockedMsg = context.getString(R.string.toast_test_app_blocked_work_groups);
+            } else if (testedSenderRule == null
+                    && (!appRule.enabled || !(isGroup ? appRule.groupEnabled : appRule.directEnabled))) {
+                blockedMsg = context.getString(R.string.toast_test_app_blocked_disabled);
+            } else {
+                blockedMsg = context.getString(R.string.toast_test_normal_blocked);
+            }
+            context.sendBroadcast(new Intent(PersistentRepeatForegroundService.ACTION_STATE_BROADCAST)
+                    .setPackage(context.getPackageName()));
+            if (onResult != null) onResult.accept(blockedMsg);
+            return;
+        }
+
+        ChatMessageEntity entity = new ChatMessageEntity();
+        entity.conversationKey = convKey;
+        entity.packageName = parsed.packageName;
+        entity.appLabel = parsed.appLabel;
+        entity.conversationTitle = parsed.conversationTitle;
+        entity.senderName = parsed.senderName;
+        entity.messageText = parsed.messageText;
+        entity.timestamp = now;
+        entity.isGroup = isGroup;
+        entity.notificationKind = parsed.notificationKind;
+        entity.canReply = true;
+        entity.canMarkRead = true;
+        entity.wasCoalesced = decision.coalescedByCooldown;
+        db.chatMessageDao().insert(entity);
+
+        List<ChatMessageEntity> thread = db.chatMessageDao().getActiveThreadSync(convKey);
+        if (decision.coalescedByCooldown) {
+            PersistentRepeatForegroundService.updateActiveSessionContent(
+                    convKey, parsed.senderName, parsed.messageText, parsed.hasVoiceNote, parsed.mediaBase64);
+            if (prefs.isPhoneBridgeNotifEnabled()) {
+                ProxyNotificationHelper.postOrRepingProxyNotification(
+                        context, convKey, parsed.packageName, parsed.appLabel,
+                        parsed.conversationTitle, isGroup, false, true,
+                        false, true, thread, prefs
+                );
+            }
+            com.nitsutech.watchbridge.wear.WearProtocol.AlertTickPayload tick =
+                    new com.nitsutech.watchbridge.wear.WearProtocol.AlertTickPayload();
+            tick.conversationKey = convKey;
+            tick.packageName = parsed.packageName;
+            tick.appLabel = parsed.appLabel;
+            tick.conversationTitle = parsed.conversationTitle;
+            tick.senderName = parsed.senderName;
+            tick.messageText = parsed.messageText;
+            tick.attemptCount = 1;
+            tick.hapticPattern = decision.hapticPattern;
+            tick.escalationLevel = 1;
+            tick.notificationKind = parsed.notificationKind;
+            tick.canReply = true;
+            tick.canMarkRead = true;
+            tick.isRepeating = PersistentRepeatForegroundService.isConversationRepeating(convKey);
+            tick.silentOnWatch = true;
+            tick.isGroup = isGroup;
+            tick.appColor = appColor;
+            tick.quickReplies = Arrays.asList(prefs.getQuickRepliesForPackage(parsed.packageName));
+            WearDataLayerManager.syncAndSendAlertBlocking(context, tick);
+
+            context.sendBroadcast(new Intent(PersistentRepeatForegroundService.ACTION_STATE_BROADCAST)
+                    .setPackage(context.getPackageName()));
+            if (onResult != null) {
+                onResult.accept(context.getString(R.string.toast_test_app_cooldown_silent_fmt, decision.cooldownSec));
+            }
+            return;
+        }
+
+        if (prefs.isPhoneBridgeNotifEnabled()) {
+            ProxyNotificationHelper.postOrRepingProxyNotification(
+                    context, convKey, parsed.packageName, parsed.appLabel,
+                    parsed.conversationTitle, isGroup, false, decision.silentOnWatch,
+                    false, decision.silentOnWatch, thread, prefs
+            );
+        }
+        if (!decision.silentOnWatch) {
+            AlertAudioHelper.playPhoneAlert(context, decision.phoneSoundMode, false);
+        }
+
+        com.nitsutech.watchbridge.wear.WearProtocol.AlertTickPayload tick =
+                new com.nitsutech.watchbridge.wear.WearProtocol.AlertTickPayload();
+        tick.conversationKey = convKey;
+        tick.packageName = parsed.packageName;
+        tick.appLabel = parsed.appLabel;
+        tick.conversationTitle = parsed.conversationTitle;
+        tick.senderName = parsed.senderName;
+        tick.messageText = parsed.messageText;
+        tick.attemptCount = 1;
+        tick.hapticPattern = decision.hapticPattern;
+        tick.escalationLevel = 1;
+        tick.notificationKind = parsed.notificationKind;
+        tick.canReply = true;
+        tick.canMarkRead = true;
+        tick.isRepeating = decision.shouldRepeat && !decision.silentOnWatch;
+        tick.silentOnWatch = decision.silentOnWatch;
+        tick.isGroup = isGroup;
+        tick.appColor = appColor;
+        tick.quickReplies = Arrays.asList(prefs.getQuickRepliesForPackage(parsed.packageName));
+        WearDataLayerManager.syncAndSendAlertBlocking(context, tick);
+
+        String resultMsg;
+        if (decision.silentOnWatch) {
+            resultMsg = context.getString(R.string.toast_test_normal_silent);
+        } else if (decision.shouldRepeat) {
+            PersistentRepeatForegroundService.enqueueRepeat(
+                    context, convKey, parsed.packageName, parsed.appLabel,
+                    parsed.conversationTitle, parsed.senderName, parsed.messageText,
+                    isGroup, false, decision.repeatIntervalSec,
+                    decision.phoneSoundMode, decision.hapticPattern, false, "", false
+            );
+            if (prefs.isProgressiveEscalationEnabled()) {
+                resultMsg = context.getString(
+                        R.string.toast_test_app_repeat_escalate_fmt,
+                        decision.repeatIntervalSec,
+                        prefs.getEscalationAttemptThreshold()
+                );
+            } else {
+                resultMsg = context.getString(R.string.toast_test_app_repeat_fmt, decision.repeatIntervalSec);
+            }
+        } else {
+            resultMsg = context.getString(R.string.toast_test_normal_once);
+        }
+        context.sendBroadcast(new Intent(PersistentRepeatForegroundService.ACTION_STATE_BROADCAST)
+                .setPackage(context.getPackageName()));
+        if (onResult != null) onResult.accept(resultMsg);
     }
 }

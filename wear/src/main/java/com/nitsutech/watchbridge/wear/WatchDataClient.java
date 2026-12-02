@@ -193,4 +193,33 @@ public class WatchDataClient {
         cmd.valueInt = index;
         sendCommandAsync(context, cmd);
     }
+
+    public static void startTimedDnd(
+            Context context,
+            int targetType,
+            String targetKey,
+            String targetLabel,
+            int chatTypeScope,
+            long untilMs,
+            boolean allowVips,
+            boolean allowUrgent
+    ) {
+        WearProtocol.WatchCommand cmd = new WearProtocol.WatchCommand();
+        cmd.action = WearProtocol.CMD_START_TIMED_DND;
+        cmd.valueInt = targetType;
+        cmd.packageName = targetKey;
+        cmd.replyText = targetLabel;
+        cmd.chatTypeScope = chatTypeScope;
+        cmd.untilMs = untilMs;
+        cmd.valueBool = allowVips;
+        cmd.allowUrgent = allowUrgent;
+        sendCommandAsync(context, cmd);
+    }
+
+    public static void resumeDnd(Context context, String ruleId) {
+        WearProtocol.WatchCommand cmd = new WearProtocol.WatchCommand();
+        cmd.action = WearProtocol.CMD_RESUME_DND;
+        cmd.dndRuleId = ruleId;
+        sendCommandAsync(context, cmd);
+    }
 }

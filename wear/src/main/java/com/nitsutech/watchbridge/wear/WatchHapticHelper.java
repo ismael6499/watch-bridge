@@ -1,7 +1,9 @@
 package com.nitsutech.watchbridge.wear;
 
 import android.content.Context;
+import android.media.AudioAttributes;
 import android.os.Build;
+import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
@@ -41,13 +43,30 @@ public class WatchHapticHelper {
                 // WhatsApp Long-Short
                 timings = new long[]{0, 320, 100, 120};
                 amplitudes = new int[]{0, 220, 0, 160};
+            } else if (escalationLevel == 2) {
+                // Group Medium Double Tap
+                timings = new long[]{0, 200, 90, 200};
+                amplitudes = new int[]{0, 235, 0, 235};
             } else {
-                // Group Short Tap
-                timings = new long[]{0, 140};
-                amplitudes = new int[]{0, 165};
+                // Group Short Double Tap
+                timings = new long[]{0, 160, 80, 160};
+                amplitudes = new int[]{0, 210, 0, 210};
             }
 
-            vibrator.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1));
+            boolean isAlarmUsage = escalationLevel >= 3 || patternId == 3;
+            VibrationEffect effect = VibrationEffect.createWaveform(timings, amplitudes, -1);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                VibrationAttributes attrs = new VibrationAttributes.Builder()
+                        .setUsage(isAlarmUsage ? VibrationAttributes.USAGE_ALARM : VibrationAttributes.USAGE_NOTIFICATION)
+                        .build();
+                vibrator.vibrate(effect, attrs);
+            } else {
+                AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(isAlarmUsage ? AudioAttributes.USAGE_ALARM : AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build();
+                vibrator.vibrate(effect, attrs);
+            }
         } catch (Exception ignored) {
         }
     }

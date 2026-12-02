@@ -33,13 +33,27 @@ public class AppRuleEntity {
     // 0 = Teams Double Pulse, 1 = WhatsApp Long-Short, 2 = Group Short, 3 = Urgent Escalating
     public int hapticPattern = 0;
 
-    // Watch Silent Mode: 0 = Off, 1 = All Day Silent on Watch, 2 = Scheduled Silent on Watch
+    // Watch Silent Mode: 0 = Off/Follow Mode, 1 = All Day Silent, 2 = Scheduled Silent, 3 = Always Alert (Override Mode/Global DND)
+    // (1-on-1 Direct Chats)
     public int silentWatchMode = 0;
     public int silentStartHour = 9;
     public int silentStartMin = 0;
     public int silentEndHour = 18;
     public int silentEndMin = 0;
     public int silentDaysMask = 127; // Bitmask (Calendar.DAY_OF_WEEK - 1): 127 = All 7 days
+
+    // Watch Silent Mode (Group Chats / Channels)
+    public int groupSilentWatchMode = 0;
+    public int groupSilentStartHour = 9;
+    public int groupSilentStartMin = 0;
+    public int groupSilentEndHour = 18;
+    public int groupSilentEndMin = 0;
+    public int groupSilentDaysMask = 127;
+
+    // App-level DND exceptions when this app is silenced on Watch
+    public boolean silentAllowVips = true;
+    public boolean silentAllowUrgent = true;
+    public String silentAllowedSenders = "";
 
     public AppRuleEntity() {
     }

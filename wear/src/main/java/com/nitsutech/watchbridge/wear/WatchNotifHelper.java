@@ -35,6 +35,7 @@ public class WatchNotifHelper {
     private static final String CHANNEL_WATCH_SILENT = "watchbridge_watch_silent";
     private static final String CHANNEL_WATCH_CALLS = "watchbridge_watch_calls";
     private static final int CALL_NOTIF_ID = 7701;
+    public static final int ESCALATION_NOTIF_ID = 8801;
     private static final AtomicInteger NEXT_ID = new AtomicInteger(6000);
     private static final ConcurrentHashMap<String, Integer> ACTIVE_IDS = new ConcurrentHashMap<>();
 
@@ -142,9 +143,13 @@ public class WatchNotifHelper {
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
         );
 
+        String subText = tick.attemptCount > 1
+                ? (tick.appLabel + " • #" + tick.attemptCount)
+                : tick.appLabel;
+
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, channelId)
                 .setContentTitle(cleanTitle)
-                .setSubText(tick.appLabel)
+                .setSubText(subText)
                 .setContentText(tick.messageText)
                 .setStyle(style)
                 .setPriority(tick.silentOnWatch ? NotificationCompat.PRIORITY_LOW : NotificationCompat.PRIORITY_MAX)
@@ -226,7 +231,8 @@ public class WatchNotifHelper {
                     context, notifId + 40000, snoozeIntent,
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
             );
-            builder.addAction(R.drawable.ic_watch_logo, context.getString(R.string.wear_btn_snooze), snoozePi);
+            int snoozeMin = (state != null && state.defaultSnoozeMinutes > 0) ? state.defaultSnoozeMinutes : 3;
+            builder.addAction(R.drawable.ic_watch_logo, context.getString(R.string.wear_btn_snooze_fmt, snoozeMin), snoozePi);
         }
 
         // ONLY attach Mark Read if original notification supports Mark Read!
@@ -286,17 +292,21 @@ public class WatchNotifHelper {
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
         );
 
-        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_WATCH_CALLS)
+        String channel = tick.silentOnWatch ? CHANNEL_WATCH_SILENT : CHANNEL_WATCH_CALLS;
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, channel)
                 .setContentTitle(caller)
                 .setSubText(tick.appLabel)
                 .setContentText(context.getString(R.string.wear_call_incoming))
-                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setPriority(tick.silentOnWatch ? NotificationCompat.PRIORITY_LOW : NotificationCompat.PRIORITY_MAX)
                 .setCategory(NotificationCompat.CATEGORY_CALL)
-                .setOngoing(true)
-                .setAutoCancel(false)
-                .setOnlyAlertOnce(false)
-                .setFullScreenIntent(fullPi, true)
+                .setSilent(tick.silentOnWatch)
+                .setOngoing(!tick.silentOnWatch)
+                .setAutoCancel(tick.silentOnWatch)
+                .setOnlyAlertOnce(tick.silentOnWatch)
                 .setContentIntent(fullPi);
+        if (!tick.silentOnWatch) {
+            builder.setFullScreenIntent(fullPi, true);
+        }
 
         applyOriginalBranding(builder, tick, decodeBase64Bitmap(tick.avatarBase64));
 
@@ -334,10 +344,11 @@ public class WatchNotifHelper {
 
     public static void cancelForChat(Context context, String conversationKey) {
         if (conversationKey == null) return;
+        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
         Integer id = ACTIVE_IDS.remove(conversationKey);
-        if (id != null) {
-            NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) nm.cancel(id);
+        if (nm != null) {
+            if (id != null) nm.cancel(id);
+            nm.cancel(ESCALATION_NOTIF_ID);
         }
     }
 
@@ -346,6 +357,7 @@ public class WatchNotifHelper {
         for (Integer id : ACTIVE_IDS.values()) {
             if (nm != null && id != null) nm.cancel(id);
         }
+        if (nm != null) nm.cancel(ESCALATION_NOTIF_ID);
         ACTIVE_IDS.clear();
     }
 

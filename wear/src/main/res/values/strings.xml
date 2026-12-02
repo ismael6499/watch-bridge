@@ -64,6 +64,7 @@
     <string name="wear_btn_cancel">Cancel</string>
     <string name="wear_btn_mark_read">✔ Mark Read</string>
     <string name="wear_btn_snooze">⏰ Snooze 3m</string>
+    <string name="wear_btn_snooze_fmt">⏰ Snooze %1$dm</string>
     <string name="wear_btn_mute_1h">🔕 Mute 1h</string>
     <string name="wear_btn_vip">⭐ VIP Toggle</string>
     <string name="wear_btn_dismiss">✖ Dismiss Chat</string>
@@ -89,6 +90,7 @@
     <string name="wear_toast_loading_audio">Fetching voice note…</string>
     <string name="wear_toast_marked_read">Marked read</string>
     <string name="wear_toast_snoozed">Snoozed 3 min</string>
+    <string name="wear_toast_snoozed_fmt">Snoozed %1$d min</string>
     <string name="wear_toast_muted_1h">Chat muted 1 hour</string>
     <string name="wear_toast_ringing_phone">Ringing phone…</string>
     <string name="wear_toast_action_sent">Action executed on phone</string>
@@ -98,4 +100,41 @@
     <string name="wear_call_decline">❌ Decline</string>
     <string name="wear_call_silence">🔇 Silence Watch</string>
     <string name="wear_channel_calls">Incoming Calls (WhatsApp / Teams)</string>
+
+    <!-- Do Not Disturb on Watch -->
+    <string name="wear_btn_dnd">🌙 Do Not Disturb</string>
+    <string name="wear_btn_resume_all_dnd">▶ Resume DND</string>
+    <string name="wear_dnd_active_badge_fmt">🌙 DND Active (%1$d)</string>
+    <string name="wear_dnd_title">Do Not Disturb</string>
+    <string name="wear_dnd_active_list">Active DND Timers:</string>
+    <string name="wear_dnd_none">No active DND rules</string>
+    <string name="wear_btn_resume">▶ Resume</string>
+    <string name="wear_dnd_new_header">Activate New DND:</string>
+    <string name="wear_dnd_target_fmt">Target: %1$s</string>
+    <string name="wear_dnd_target_global">Global (All)</string>
+    <string name="wear_dnd_target_mode_fmt">Mode: %1$s</string>
+    <string name="wear_dnd_scope_fmt">Scope: %1$s</string>
+    <string name="wear_dnd_scope_all">All</string>
+    <string name="wear_dnd_scope_direct">1-on-1</string>
+    <string name="wear_dnd_scope_group">Groups</string>
+    <string name="wear_dnd_vips_on">⭐ VIPs: Allowed</string>
+    <string name="wear_dnd_vips_off">⭐ VIPs: Silenced</string>
+    <string name="wear_dnd_urgent_on">⚡ Urgent: Allowed</string>
+    <string name="wear_dnd_urgent_off">⚡ Urgent: Silenced</string>
+    <string name="wear_dnd_15m">15m</string>
+    <string name="wear_dnd_30m">30m</string>
+    <string name="wear_dnd_1h">1h</string>
+    <string name="wear_dnd_2h">2h</string>
+    <string name="wear_dnd_4h">4h</string>
+    <string name="wear_dnd_indef">Until Resume</string>
+    <string name="wear_dnd_until_label">Or Until Hour:</string>
+    <string name="wear_dnd_h_minus">-1h</string>
+    <string name="wear_dnd_h_plus">+1h</string>
+    <string name="wear_dnd_m_minus">-15m</string>
+    <string name="wear_dnd_m_plus">+15m</string>
+    <string name="wear_dnd_until_btn_fmt">🌙 Until %1$s</string>
+    <string name="wear_dnd_indef_tag">Indef.</string>
+    <string name="wear_dnd_min_left_fmt">%1$dm</string>
+    <string name="wear_toast_dnd_started">DND activated</string>
+    <string name="wear_toast_dnd_resumed">Alerts resumed</string>
 </resources>

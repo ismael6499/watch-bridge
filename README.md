@@ -25,13 +25,14 @@ Designed for **Microsoft Teams**, **WhatsApp**, and custom Android apps, it solv
 - **Per-App Rules (`1-on-1` vs. `Group` Split)**: Independent enable, repeat, repeat interval (seconds), burst cooling time (seconds), phone audio mode, and watch haptic waveform settings for Direct Chats and Group Chats.
 - **Per-Sender / Per-Chat Rules & VIPs**: Override any person or group with custom intervals, opt-in **Burst Cooling Time** (coalesces rapid message bursts into a single thread update without buzzing repeatedly), or **⭐ VIP** status to bypass mutes and schedules.
 - **4 Quick Profiles + Auto Schedule**: `Normal Proxy`, `Repeat Mode`, `Work Focus`, and `After-Hours` (with optional automatic weekday schedule, e.g., `18:00–09:00`, plus urgent keyword overrides).
-- **1x1 & 3x1 Home Screen Widgets**: Toggle Repeat Mode, cycle profiles, or stop active alerts in one tap from the phone launcher.
+- **Hierarchical Do Not Disturb (`DndEngine`)**: Timed DND timers (preset durations, target hour, or indefinite), per-mode DND matrix, per-app (`1-on-1` / `Group`) and per-sender DND schedules, plus granular exceptions for VIPs, urgent keywords, and special allowed contacts—along with per-rule test simulation.
+- **1x1 & 3x1 Home Screen Widgets**: Toggle Repeat Mode, cycle profiles, view active DND count, or stop active alerts in one tap from the phone launcher.
 
 ### ⌚ Native Galaxy Watch / Wear OS Features (`:wear`)
 - **Ghost Read Chat Thread**: View rolling message history, embedded images/stickers, and dismiss individual messages or entire threads without triggering read receipts until you tap **Mark Read** or **Reply**.
 - **Direct Reply & Spanish/English Quick Replies**: Dictate or pick 1-tap quick replies (`Teams` and `WhatsApp` presets, customizable in Spanish or English) injected directly into the original app's `RemoteInput`.
 - **Watch Speaker Voice Note Player (`1.0x / 1.5x / 2.0x`) & TTS Readout**: Transfers received WhatsApp voice notes via `ChannelClient` (skipping `Sent/` outgoing folders) to play through the watch's built-in speaker, plus on-demand Text-to-Speech readout.
-- **Wrist App Toggles & Differentiated Haptics**: Enable/disable phone apps, group chats, or cycle repeat/cooling timers straight from your wrist, with custom vibration waveforms per app.
+- **Wrist App Toggles, DND Controls & Differentiated Haptics**: Enable/disable phone apps, group chats, activate/resume timed Do Not Disturb directly from your wrist, or cycle repeat/cooling timers with custom vibration waveforms per app.
 - **Anti-Delete Vault**: Captures messages before senders delete them (`🗑️ Deleted`), with single-item and bulk delete controls.
 - **Phone Remote Control**: View phone battery %, switch phone ringer (`Sound`, `Vibrate`, `Silent` with DND policy support), and trigger a full-screen **Ring My Phone / Stop Ring** alert.
 - **Wear OS Tile & Watch Face Complication**: 1-tap quick controls from the carousel Tile and live active profile indicator on your watch face.
@@ -45,7 +46,7 @@ Designed for **Microsoft Teams**, **WhatsApp**, and custom Android apps, it solv
 watch-bridge/
 ├── app/                         # Android Phone module (API 26+)
 │   ├── data/                    # Room SQLite DB (AppRule, SenderRule, ChatMessage) & PrefsManager
-│   ├── engine/                  # NotificationParser, RuleEvaluator, CooldownTracker, ActionCache
+│   ├── engine/                  # NotificationParser, RuleEvaluator, DndEngine, CooldownTracker, ActionCache
 │   ├── service/                 # BridgeNotificationListenerService, PersistentRepeatForegroundService, ProfileController
 │   ├── wear/                    # WearDataLayerManager, PhoneWearListenerService, WearProtocol
 │   ├── widget/                  # 1x1 & 3x1 Home Screen AppWidgets

@@ -358,6 +358,10 @@ public class BridgeNotificationListenerService extends NotificationListenerServi
 
         if (decision.coalescedByCooldown) {
             // Burst Cooling Time: silently deliver message to watch & thread without vibration/sound
+            // Update active repeat text without resetting attemptCount / timer
+            PersistentRepeatForegroundService.updateActiveSessionContent(
+                    parsed.conversationKey, parsed.senderName, parsed.messageText,
+                    parsed.hasVoiceNote, parsed.mediaBase64);
             if (prefs.isPhoneBridgeNotifEnabled()) {
                 ProxyNotificationHelper.postOrRepingProxyNotification(
                         this,

@@ -37,6 +37,40 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
+        <Button
+            android:id="@+id/btn_dnd_sender_rule"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginEnd="4dp"
+            android:minWidth="0dp"
+            android:paddingStart="8dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="2dp"
+            android:text="@string/btn_sender_dnd_short"
+            android:textAllCaps="false"
+            android:textColor="@color/dialog_accent"
+            android:textSize="12sp"
+            app:strokeColor="@color/dialog_accent" />
+
+        <Button
+            android:id="@+id/btn_test_sender_rule"
+            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginEnd="4dp"
+            android:minWidth="0dp"
+            android:paddingStart="10dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="2dp"
+            android:text="@string/btn_test_short"
+            android:textAllCaps="false"
+            android:textColor="@color/dialog_accent"
+            android:textSize="11sp"
+            app:strokeColor="@color/dialog_accent" />
+
         <ImageButton
             android:id="@+id/btn_delete_sender_rule"
             android:layout_width="40dp"

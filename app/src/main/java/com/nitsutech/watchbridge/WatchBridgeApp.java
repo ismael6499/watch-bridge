@@ -27,6 +27,7 @@ public class WatchBridgeApp extends Application {
         PrefsManager prefs = new PrefsManager(this);
         AppDatabase.getInstance(this).ensureDefaultsAsync();
         ScheduleAndTimerReceiver.scheduleAutoAfterHoursAlarms(this, prefs);
+        ScheduleAndTimerReceiver.scheduleNextDndExpirationAlarm(this, prefs);
     }
 
     private void createNotificationChannels() {

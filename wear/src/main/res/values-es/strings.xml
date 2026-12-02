@@ -64,6 +64,7 @@
     <string name="wear_btn_cancel">Cancelar</string>
     <string name="wear_btn_mark_read">✔ Marcar Leído</string>
     <string name="wear_btn_snooze">⏰ Posponer 3m</string>
+    <string name="wear_btn_snooze_fmt">⏰ Posponer %1$dm</string>
     <string name="wear_btn_mute_1h">🔕 Silenciar 1h</string>
     <string name="wear_btn_vip">⭐ Alternar VIP</string>
     <string name="wear_btn_dismiss">✖ Descartar Chat</string>
@@ -89,6 +90,7 @@
     <string name="wear_toast_loading_audio">Buscando nota de voz…</string>
     <string name="wear_toast_marked_read">Marcado como leído</string>
     <string name="wear_toast_snoozed">Pospuesto 3 min</string>
+    <string name="wear_toast_snoozed_fmt">Pospuesto %1$d min</string>
     <string name="wear_toast_muted_1h">Chat silenciado 1h</string>
     <string name="wear_toast_ringing_phone">Haciendo sonar celular…</string>
     <string name="wear_toast_action_sent">Acción enviada al celular</string>
@@ -98,4 +100,41 @@
     <string name="wear_call_decline">❌ Rechazar</string>
     <string name="wear_call_silence">🔇 Silenciar Reloj</string>
     <string name="wear_channel_calls">Llamadas Entrantes (WhatsApp / Teams)</string>
+
+    <!-- Do Not Disturb on Watch -->
+    <string name="wear_btn_dnd">🌙 No Molestar</string>
+    <string name="wear_btn_resume_all_dnd">▶ Reanudar DND</string>
+    <string name="wear_dnd_active_badge_fmt">🌙 No Molestar (%1$d)</string>
+    <string name="wear_dnd_title">No Molestar</string>
+    <string name="wear_dnd_active_list">No Molestar Activos:</string>
+    <string name="wear_dnd_none">Sin No Molestar activo</string>
+    <string name="wear_btn_resume">▶ Reanudar</string>
+    <string name="wear_dnd_new_header">Activar Nuevo DND:</string>
+    <string name="wear_dnd_target_fmt">Para: %1$s</string>
+    <string name="wear_dnd_target_global">Global (Todo)</string>
+    <string name="wear_dnd_target_mode_fmt">Modo: %1$s</string>
+    <string name="wear_dnd_scope_fmt">Tipo: %1$s</string>
+    <string name="wear_dnd_scope_all">Todos</string>
+    <string name="wear_dnd_scope_direct">1-a-1</string>
+    <string name="wear_dnd_scope_group">Grupos</string>
+    <string name="wear_dnd_vips_on">⭐ VIPs: Permitidos</string>
+    <string name="wear_dnd_vips_off">⭐ VIPs: Silenciados</string>
+    <string name="wear_dnd_urgent_on">⚡ Urgentes: Permit.</string>
+    <string name="wear_dnd_urgent_off">⚡ Urgentes: Silenc.</string>
+    <string name="wear_dnd_15m">15m</string>
+    <string name="wear_dnd_30m">30m</string>
+    <string name="wear_dnd_1h">1h</string>
+    <string name="wear_dnd_2h">2h</string>
+    <string name="wear_dnd_4h">4h</string>
+    <string name="wear_dnd_indef">Indefinido</string>
+    <string name="wear_dnd_until_label">O Hasta Hora:</string>
+    <string name="wear_dnd_h_minus">-1h</string>
+    <string name="wear_dnd_h_plus">+1h</string>
+    <string name="wear_dnd_m_minus">-15m</string>
+    <string name="wear_dnd_m_plus">+15m</string>
+    <string name="wear_dnd_until_btn_fmt">🌙 Hasta %1$s</string>
+    <string name="wear_dnd_indef_tag">Indef.</string>
+    <string name="wear_dnd_min_left_fmt">%1$dm</string>
+    <string name="wear_toast_dnd_started">No Molestar activado</string>
+    <string name="wear_toast_dnd_resumed">Alertas reanudadas</string>
 </resources>

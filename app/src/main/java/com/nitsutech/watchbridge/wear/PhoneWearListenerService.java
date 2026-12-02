@@ -105,6 +105,30 @@ public class PhoneWearListenerService extends WearableListenerService {
             case WearProtocol.CMD_EXEC_CUSTOM_ACTION:
                 ProfileController.executeCustomAction(this, cmd.conversationKey, cmd.valueInt);
                 break;
+            case WearProtocol.CMD_START_TIMED_DND: {
+                com.nitsutech.watchbridge.data.PrefsManager prefs = new com.nitsutech.watchbridge.data.PrefsManager(this);
+                com.nitsutech.watchbridge.data.PrefsManager.TimedDndRule rule =
+                        new com.nitsutech.watchbridge.data.PrefsManager.TimedDndRule();
+                rule.targetType = cmd.valueInt;
+                rule.targetKey = cmd.packageName == null ? "" : cmd.packageName;
+                rule.targetLabel = cmd.replyText == null ? "" : cmd.replyText;
+                rule.packageFilter = "*";
+                rule.chatTypeScope = cmd.chatTypeScope;
+                rule.untilMs = cmd.untilMs;
+                rule.allowVips = cmd.valueBool;
+                rule.allowUrgentKeywords = cmd.allowUrgent;
+                if (rule.targetType == com.nitsutech.watchbridge.data.PrefsManager.DND_TARGET_GLOBAL) {
+                    rule.allowedSenders = prefs.getGlobalDndAllowedSenders();
+                } else if (rule.targetType == com.nitsutech.watchbridge.data.PrefsManager.DND_TARGET_MODE) {
+                    int pid = parseIntSafe(rule.targetKey, prefs.getActiveProfile());
+                    rule.allowedSenders = prefs.getModeDndConfig(pid).allowedSenders;
+                }
+                ProfileController.startTimedDnd(this, rule);
+                break;
+            }
+            case WearProtocol.CMD_RESUME_DND:
+                ProfileController.resumeDndRule(this, cmd.dndRuleId);
+                break;
         }
     }
 

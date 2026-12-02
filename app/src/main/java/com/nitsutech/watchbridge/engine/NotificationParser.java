@@ -278,7 +278,7 @@ public class NotificationParser {
                         if (channel.getImportance() <= NotificationManager.IMPORTANCE_LOW) {
                             return true;
                         }
-                        if (channel.getSound() == null && !channel.shouldVibrate()) {
+                        if (isSoundUriSilent(channel.getSound()) && !channel.shouldVibrate()) {
                             return true;
                         }
                         return false;
@@ -290,6 +290,21 @@ public class NotificationParser {
         boolean hasVibrate = (n.vibrate != null && n.vibrate.length > 0)
                 || (n.defaults & Notification.DEFAULT_VIBRATE) != 0;
         return !hasSound && !hasVibrate;
+    }
+
+    public static boolean isSoundUriSilent(Uri soundUri) {
+        if (soundUri == null || Uri.EMPTY.equals(soundUri)) {
+            return true;
+        }
+        return isSoundUriStringSilent(soundUri.toString());
+    }
+
+    public static boolean isSoundUriStringSilent(String soundStr) {
+        if (soundStr == null) return true;
+        String trimmed = soundStr.trim();
+        return trimmed.isEmpty()
+                || "silent".equalsIgnoreCase(trimmed)
+                || "null".equalsIgnoreCase(trimmed);
     }
 
     private static boolean isCallNotification(Notification n) {
@@ -710,11 +725,26 @@ public class NotificationParser {
                 phonePreview.compress(Bitmap.CompressFormat.PNG, 90, fos);
             }
             parsed.mediaPath = out.getAbsolutePath();
+            pruneMediaCache(dir, 30);
 
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             watchThumb.compress(Bitmap.CompressFormat.WEBP, 60, baos);
             parsed.mediaBase64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
         } catch (Exception ignored) {
+        }
+    }
+
+    private static void pruneMediaCache(File dir, int maxKeep) {
+        if (dir == null || !dir.isDirectory()) return;
+        File[] files = dir.listFiles();
+        if (files == null || files.length <= maxKeep) return;
+        Arrays.sort(files, Comparator.comparingLong(File::lastModified));
+        int toDelete = files.length - maxKeep;
+        for (int i = 0; i < toDelete; i++) {
+            try {
+                files[i].delete();
+            } catch (Exception ignored) {
+            }
         }
     }
 
