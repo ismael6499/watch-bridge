@@ -14,6 +14,7 @@ public class WearProtocol {
     public static final String PATH_AUDIO_MSG = "/watchbridge/audio_data";
     public static final String PATH_AUDIO_CHANNEL = "/watchbridge/audio_channel";
     public static final String PATH_CALL_END_MSG = "/watchbridge/call_end";
+    public static final String PATH_TEST_HAPTIC = "/watchbridge/test_haptic";
     public static final String PATH_COMMAND = "/watchbridge/command";
 
     public static final String CMD_REQUEST_SYNC = "REQUEST_SYNC";
@@ -40,6 +41,7 @@ public class WearProtocol {
     public static final String CMD_EXEC_CUSTOM_ACTION = "EXEC_CUSTOM_ACTION";
     public static final String CMD_START_TIMED_DND = "START_TIMED_DND";
     public static final String CMD_RESUME_DND = "RESUME_DND";
+    public static final String CMD_SET_MODE_TIMER = "SET_MODE_TIMER";
 
     public static final int KIND_CHAT = 0;
     public static final int KIND_EVENT = 1;
@@ -98,6 +100,7 @@ public class WearProtocol {
         public boolean isVip;
         public boolean isMuted;
         public boolean isRepeating;
+        public boolean hasSilenced;
         public int notificationKind;
         public boolean canReply;
         public boolean canMarkRead;
@@ -120,6 +123,7 @@ public class WearProtocol {
         public boolean isOutgoing;
         public boolean isDeletedBySender;
         public boolean isRead;
+        public boolean wasSilenced;
         public int notificationKind;
         public boolean canReply;
         public boolean canMarkRead;
@@ -137,6 +141,7 @@ public class WearProtocol {
         public String messageText;
         public int attemptCount;
         public int hapticPattern;
+        public String customHapticPattern = "";
         public int escalationLevel; // 1 = gentle, 2 = medium, 3+ = max wake-up escalation
         public int notificationKind;
         public boolean canReply;
@@ -177,5 +182,10 @@ public class WearProtocol {
         public String fileName;
         public String fallbackTtsText;
         public boolean isAudioAvailable;
+    }
+
+    public static class HapticTestPayload {
+        public int hapticPattern;
+        public String customHapticPattern = "";
     }
 }

@@ -49,6 +49,17 @@ public class BridgeNotificationListenerService extends NotificationListenerServi
     }
 
     @Override
+    public void onInterruptionFilterChanged(int interruptionFilter) {
+        super.onInterruptionFilterChanged(interruptionFilter);
+        if (interruptionFilter != INTERRUPTION_FILTER_ALL) {
+            PrefsManager prefs = new PrefsManager(this);
+            if (prefs.isRespectSystemDndEnabled()) {
+                PersistentRepeatForegroundService.stopSessionsSilencedByDnd(this);
+            }
+        }
+    }
+
+    @Override
     public void onDestroy() {
         if (activeInstance == this) {
             activeInstance = null;
@@ -122,7 +133,8 @@ public class BridgeNotificationListenerService extends NotificationListenerServi
                 RuleEvaluator.Decision eval = RuleEvaluator.evaluate(inst, parsed, appRule, senderRules, prefs, parsed.timestamp);
                 WearProtocol.AlertTickPayload tick = buildAlertTick(
                         parsed,
-                        parsed.isGroup ? 2 : appRule.hapticPattern,
+                        eval.hapticPattern,
+                        eval.customHapticPattern,
                         false,
                         eval.silentOnWatch,
                         prefs
@@ -137,6 +149,7 @@ public class BridgeNotificationListenerService extends NotificationListenerServi
     private static WearProtocol.AlertTickPayload buildAlertTick(
             ParsedMessage parsed,
             int hapticPattern,
+            String customHapticPattern,
             boolean shouldRepeat,
             boolean silentOnWatch,
             PrefsManager prefs
@@ -150,6 +163,7 @@ public class BridgeNotificationListenerService extends NotificationListenerServi
         tick.messageText = parsed.messageText;
         tick.attemptCount = 1;
         tick.hapticPattern = hapticPattern;
+        tick.customHapticPattern = customHapticPattern == null ? "" : customHapticPattern;
         tick.escalationLevel = (parsed.isIncomingCall && !silentOnWatch) ? 3 : 1;
         tick.notificationKind = parsed.notificationKind;
         tick.canReply = parsed.canReply;
@@ -222,6 +236,10 @@ public class BridgeNotificationListenerService extends NotificationListenerServi
                 return;
             }
             ActionCache.markCallActive(parsed.notificationKey, parsed.answerCallIntent != null);
+        }
+
+        if (ActionCache.isRecentOutgoingReply(parsed.conversationKey, parsed.messageText)) {
+            return;
         }
 
         if (ActionCache.isDuplicateRecent(parsed.conversationKey, parsed.senderName, parsed.messageText, parsed.timestamp)) {
@@ -335,11 +353,13 @@ public class BridgeNotificationListenerService extends NotificationListenerServi
         entity.isDismissed = saveSilently;
         entity.wasCoalesced = decision.coalescedByCooldown;
         entity.isAfterHoursMuted = decision.suppressedAfterHours;
+        entity.wasSilenced = decision.silentOnWatch || decision.sourceSilent || decision.coalescedByCooldown;
         entity.mediaPath = parsed.mediaPath;
         entity.mediaBase64 = parsed.mediaBase64;
         entity.hasVoiceNote = parsed.hasVoiceNote;
         entity.voiceNoteUri = parsed.voiceNoteUri;
         db.chatMessageDao().insert(entity);
+        prefs.pruneExpiredHistoryIfNeeded(this);
 
         if (saveSilently) {
             sendBroadcast(new Intent(PersistentRepeatForegroundService.ACTION_STATE_BROADCAST).setPackage(getPackageName()));
@@ -379,7 +399,7 @@ public class BridgeNotificationListenerService extends NotificationListenerServi
                 );
             }
             WearProtocol.AlertTickPayload tick = buildAlertTick(
-                    parsed, decision.hapticPattern, false, true, prefs);
+                    parsed, decision.hapticPattern, decision.customHapticPattern, false, true, prefs);
             tick.isRepeating = PersistentRepeatForegroundService.isConversationRepeating(parsed.conversationKey);
             WearDataLayerManager.syncAndSendAlertBlocking(this, tick);
             sendBroadcast(new Intent(PersistentRepeatForegroundService.ACTION_STATE_BROADCAST).setPackage(getPackageName()));
@@ -434,7 +454,7 @@ public class BridgeNotificationListenerService extends NotificationListenerServi
 
         // Direct instant Wearable Data Layer alert + full sync
         WearProtocol.AlertTickPayload tick = buildAlertTick(
-                parsed, decision.hapticPattern, decision.shouldRepeat, decision.silentOnWatch, prefs);
+                parsed, decision.hapticPattern, decision.customHapticPattern, decision.shouldRepeat, decision.silentOnWatch, prefs);
 
         WearDataLayerManager.syncAndSendAlertBlocking(this, tick);
 
@@ -452,8 +472,10 @@ public class BridgeNotificationListenerService extends NotificationListenerServi
                     decision.repeatIntervalSec,
                     decision.phoneSoundMode,
                     decision.hapticPattern,
+                    decision.customHapticPattern,
                     parsed.hasVoiceNote,
-                    parsed.mediaBase64
+                    parsed.mediaBase64,
+                    false
             );
         }
 

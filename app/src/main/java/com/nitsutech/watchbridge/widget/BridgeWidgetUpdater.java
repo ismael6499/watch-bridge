@@ -117,9 +117,11 @@ public class BridgeWidgetUpdater {
     private static String buildSubText(Context context, PrefsManager prefs, int profile, int activeAlerts) {
         int activeDnds = prefs.getActiveTimedDndRules(System.currentTimeMillis()).size();
         String base;
-        if (profile == PrefsManager.PROFILE_REPEAT && prefs.getRepeatEndTimeMs() > System.currentTimeMillis()) {
-            long remMin = Math.max(1L, (prefs.getRepeatEndTimeMs() - System.currentTimeMillis()) / 60_000L);
-            base = context.getString(R.string.widget_status_repeat_timer, remMin, activeAlerts);
+        if (profile != PrefsManager.PROFILE_NORMAL && prefs.getRepeatEndTimeMs() > System.currentTimeMillis()) {
+            long endMs = prefs.getRepeatEndTimeMs();
+            long remMin = Math.max(1L, (endMs - System.currentTimeMillis() + 59_999L) / 60_000L);
+            String endHm = com.nitsutech.watchbridge.service.ProfileController.formatTriggerTimeHm(endMs);
+            base = context.getString(R.string.widget_status_repeat_timer, remMin, endHm, activeAlerts);
         } else {
             base = context.getString(R.string.widget_status_alerts, activeAlerts);
         }

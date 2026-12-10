@@ -44,6 +44,18 @@ public class ActionCache {
     private static final ConcurrentHashMap<String, String> SBN_TO_CONV = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, java.util.Set<String>> CONV_TO_SBNS = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, Boolean> ACTIVE_CALL_SBN_HAD_ANSWER = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<String, OutgoingReplyRecord> RECENT_OUTGOING_REPLIES = new ConcurrentHashMap<>();
+    private static final long OUTGOING_REPLY_SUPPRESS_MS = 20_000L;
+
+    private static class OutgoingReplyRecord {
+        final String normalizedText;
+        final long sentAtMs;
+
+        OutgoingReplyRecord(String normalizedText, long sentAtMs) {
+            this.normalizedText = normalizedText;
+            this.sentAtMs = sentAtMs;
+        }
+    }
     private static final Map<String, String> DEDUP_HASH = Collections.synchronizedMap(
             new LinkedHashMap<String, String>(64, 0.75f, true) {
                 @Override
@@ -172,6 +184,38 @@ public class ActionCache {
         }
         DEDUP_HASH.put(fingerprint, String.valueOf(now));
         return false;
+    }
+
+    public static void recordOutgoingReply(String conversationKey, String replyText) {
+        recordOutgoingReplyAt(conversationKey, replyText, System.currentTimeMillis());
+    }
+
+    public static void recordOutgoingReplyAt(String conversationKey, String replyText, long nowMs) {
+        if (conversationKey == null || conversationKey.isEmpty() || replyText == null) return;
+        RECENT_OUTGOING_REPLIES.put(
+                conversationKey,
+                new OutgoingReplyRecord(replyText.trim(), nowMs)
+        );
+    }
+
+    public static boolean isRecentOutgoingReply(String conversationKey, String incomingText) {
+        return isRecentOutgoingReplyAt(conversationKey, incomingText, System.currentTimeMillis());
+    }
+
+    public static boolean isRecentOutgoingReplyAt(String conversationKey, String incomingText, long nowMs) {
+        if (conversationKey == null || incomingText == null) return false;
+        OutgoingReplyRecord rec = RECENT_OUTGOING_REPLIES.get(conversationKey);
+        if (rec == null) return false;
+        if (nowMs - rec.sentAtMs > OUTGOING_REPLY_SUPPRESS_MS) {
+            RECENT_OUTGOING_REPLIES.remove(conversationKey, rec);
+            return false;
+        }
+        String normIn = incomingText.trim();
+        if (normIn.equals(rec.normalizedText)) {
+            return true;
+        }
+        // Some apps prefix own replies in EXTRA_TEXT like "You: <reply>" or "Tú: <reply>"
+        return !rec.normalizedText.isEmpty() && normIn.endsWith(": " + rec.normalizedText);
     }
 
     public static List<CachedActions> getRecentContacts() {

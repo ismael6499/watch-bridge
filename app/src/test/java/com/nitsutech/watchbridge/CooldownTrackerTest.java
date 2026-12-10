@@ -4,11 +4,13 @@ import com.nitsutech.watchbridge.data.AppDatabase;
 import com.nitsutech.watchbridge.data.AppRuleEntity;
 import com.nitsutech.watchbridge.data.PrefsManager;
 import com.nitsutech.watchbridge.data.SenderRuleEntity;
+import com.nitsutech.watchbridge.engine.ActionCache;
 import com.nitsutech.watchbridge.engine.CooldownTracker;
 import com.nitsutech.watchbridge.engine.NotificationParser;
 import com.nitsutech.watchbridge.engine.RuleEvaluator;
 import com.nitsutech.watchbridge.receiver.ScheduleAndTimerReceiver;
 import com.nitsutech.watchbridge.service.PersistentRepeatForegroundService;
+import com.nitsutech.watchbridge.service.ProfileController;
 
 import org.junit.Test;
 
@@ -223,5 +225,49 @@ public class CooldownTrackerTest {
         assertEquals(52_000L, session.startedAtMs);
         assertEquals("Bob", session.senderName);
         assertEquals("Msg 2", session.latestText);
+    }
+
+    @Test
+    public void selfRepliesFromMessagingStyleAndRemoteInputAreSuppressed() {
+        String conv = "com.whatsapp|dm|carlos";
+        long t0 = 100_000L;
+        ActionCache.recordOutgoingReplyAt(conv, "Dale, genial", t0);
+
+        assertTrue(ActionCache.isRecentOutgoingReplyAt(conv, "Dale, genial", t0 + 1_500L));
+        assertTrue(ActionCache.isRecentOutgoingReplyAt(conv, "Tú: Dale, genial", t0 + 2_000L));
+        assertFalse(ActionCache.isRecentOutgoingReplyAt(conv, "Ok perfecto", t0 + 2_000L));
+        assertFalse(ActionCache.isRecentOutgoingReplyAt(conv, "Dale, genial", t0 + 25_000L));
+
+        // MessagingStyle self checks
+        assertTrue(NotificationParser.isOwnMessagingStyleSender("Yo", "me", "Yo", "me", true, 2, true));
+        assertTrue(NotificationParser.isOwnMessagingStyleSender("Agustin", null, "Tú", null, true, 2, true));
+        assertTrue(NotificationParser.isOwnMessagingStyleSender("Yo", null, null, null, false, 2, true));
+        assertFalse(NotificationParser.isOwnMessagingStyleSender("Yo", "me", "Carlos", "c1", true, 2, true));
+        assertFalse(NotificationParser.isOwnMessagingStyleSender("Yo", null, null, null, false, 1, false));
+    }
+
+    @Test
+    public void modeTimerAppliesToAllNonNormalModesAndSupportsCustomMinutes() {
+        long now = 1_000_000L;
+        assertEquals(0L, ProfileController.computeModeEndTimeMs(PrefsManager.PROFILE_NORMAL, 25, 45, now));
+        assertEquals(now + 15 * 60_000L, ProfileController.computeModeEndTimeMs(PrefsManager.PROFILE_REPEAT, 15, 45, now));
+        assertEquals(now + 25 * 60_000L, ProfileController.computeModeEndTimeMs(PrefsManager.PROFILE_WORK, -1, 25, now));
+        assertEquals(now + 75 * 60_000L, ProfileController.computeModeEndTimeMs(PrefsManager.PROFILE_AFTER_HOURS, 75, 45, now));
+        assertEquals(0L, ProfileController.computeModeEndTimeMs(PrefsManager.PROFILE_WORK, 0, 45, now));
+    }
+
+    @Test
+    public void triggerTimeHelpersComputeAndFormatExpectedHour() {
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.set(2026, java.util.Calendar.DECEMBER, 5, 19, 30, 0);
+        cal.set(java.util.Calendar.MILLISECOND, 0);
+        long now = cal.getTimeInMillis();
+
+        assertEquals(0L, ProfileController.computeEndTimeForMinutes(0, now));
+        assertEquals("", ProfileController.formatTriggerTimeHm(0L));
+
+        long end45 = ProfileController.computeEndTimeForMinutes(45, now);
+        assertEquals(now + 45 * 60_000L, end45);
+        assertEquals("20:15", ProfileController.formatTriggerTimeHm(end45));
     }
 }

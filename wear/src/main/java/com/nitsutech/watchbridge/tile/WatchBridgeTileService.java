@@ -30,8 +30,9 @@ import com.nitsutech.watchbridge.wear.WearProtocol;
  */
 public class WatchBridgeTileService extends TileService {
 
-    private static final String RESOURCES_VERSION = "1";
-    private static final String ID_TOGGLE_REPEAT = "id_toggle_repeat";
+    private static final String RESOURCES_VERSION = "2";
+    private static final String ID_CYCLE_MODE = "id_cycle_mode";
+    private static final String ID_TOGGLE_DND_1H = "id_toggle_dnd_1h";
     private static final String ID_TOGGLE_TEAMS = "id_toggle_teams";
     private static final String ID_TOGGLE_WA = "id_toggle_wa";
     private static final String ID_STOP_ALL = "id_stop_all";
@@ -41,19 +42,42 @@ public class WatchBridgeTileService extends TileService {
     protected ListenableFuture<TileBuilders.Tile> onTileRequest(@NonNull RequestBuilders.TileRequest requestParams) {
         WatchPrefsManager prefs = new WatchPrefsManager(this);
         WearProtocol.WatchStatePayload state = prefs.getState();
+        long nowMs = System.currentTimeMillis();
 
         String clicked = requestParams.getCurrentState() != null
                 ? requestParams.getCurrentState().getLastClickableId()
                 : "";
 
-        if (ID_TOGGLE_REPEAT.equals(clicked)) {
-            int nextProfile = state.activeProfile == WatchPrefsManager.PROFILE_REPEAT
-                    ? WatchPrefsManager.PROFILE_NORMAL
-                    : WatchPrefsManager.PROFILE_REPEAT;
+        if (ID_CYCLE_MODE.equals(clicked)) {
+            int nextProfile = (state.activeProfile + 1) % 4;
             state.activeProfile = nextProfile;
             WatchDataClient.setProfile(this, nextProfile);
             prefs.saveStateJson(new com.google.gson.Gson().toJson(state));
             requestComplicationRefresh();
+        } else if (ID_TOGGLE_DND_1H.equals(clicked)) {
+            if (hasActiveDnd(state, nowMs)) {
+                WatchDataClient.resumeDnd(this, "ALL");
+                if (state.activeDnds != null) state.activeDnds.clear();
+            } else {
+                long untilMs = nowMs + 3_600_000L;
+                String globalLabel = getString(R.string.wear_dnd_target_global);
+                WatchDataClient.startTimedDnd(
+                        this, 0, "", globalLabel, 0, untilMs,
+                        state.globalDndAllowVips, state.globalDndAllowUrgent
+                );
+                if (state.activeDnds == null) state.activeDnds = new java.util.ArrayList<>();
+                WearProtocol.TimedDndDto dto = new WearProtocol.TimedDndDto();
+                dto.id = "0||*|0";
+                dto.targetType = 0;
+                dto.targetKey = "";
+                dto.targetLabel = globalLabel;
+                dto.chatTypeScope = 0;
+                dto.untilMs = untilMs;
+                dto.allowVips = state.globalDndAllowVips;
+                dto.allowUrgentKeywords = state.globalDndAllowUrgent;
+                state.activeDnds.add(dto);
+            }
+            prefs.saveStateJson(new com.google.gson.Gson().toJson(state));
         } else if (ID_TOGGLE_TEAMS.equals(clicked)) {
             toggleAppOptimistic(prefs, state, "com.microsoft.teams");
         } else if (ID_TOGGLE_WA.equals(clicked)) {
@@ -64,19 +88,19 @@ public class WatchBridgeTileService extends TileService {
             prefs.saveStateJson(new com.google.gson.Gson().toJson(state));
         }
 
-        boolean isRepeat = state.activeProfile == WatchPrefsManager.PROFILE_REPEAT;
+        boolean dndActive = hasActiveDnd(state, nowMs);
         boolean teamsOn = isAppEnabled(state, "com.microsoft.teams", true);
         boolean waOn = isAppEnabled(state, "com.whatsapp", true);
 
         LayoutElementBuilders.Column root = new LayoutElementBuilders.Column.Builder()
                 .setHorizontalAlignment(LayoutElementBuilders.HORIZONTAL_ALIGN_CENTER)
-                .addContent(buildTitleText(isRepeat))
+                .addContent(buildTitleText(state.activeProfile, dndActive))
                 .addContent(spacer(6f))
                 .addContent(new LayoutElementBuilders.Row.Builder()
                         .addContent(buildTileButton(
-                                ID_TOGGLE_REPEAT,
-                                isRepeat ? getString(R.string.tile_repeat_on) : getString(R.string.tile_repeat_off),
-                                isRepeat ? 0xFF512DA8 : 0xFF263238
+                                ID_CYCLE_MODE,
+                                modeButtonLabel(state.activeProfile),
+                                modeButtonColor(state.activeProfile)
                         ))
                         .addContent(hSpacer(6f))
                         .addContent(buildTileButton(
@@ -88,11 +112,17 @@ public class WatchBridgeTileService extends TileService {
                 .addContent(spacer(6f))
                 .addContent(new LayoutElementBuilders.Row.Builder()
                         .addContent(buildTileButton(
+                                ID_TOGGLE_DND_1H,
+                                dndActive ? getString(R.string.tile_dnd_resume) : getString(R.string.tile_dnd_1h),
+                                dndActive ? 0xFF2E7D32 : 0xFF283593
+                        ))
+                        .addContent(hSpacer(5f))
+                        .addContent(buildTileButton(
                                 ID_TOGGLE_TEAMS,
                                 teamsOn ? getString(R.string.tile_teams_on) : getString(R.string.tile_teams_off),
                                 teamsOn ? 0xFF4A148C : 0xFF37474F
                         ))
-                        .addContent(hSpacer(6f))
+                        .addContent(hSpacer(5f))
                         .addContent(buildTileButton(
                                 ID_TOGGLE_WA,
                                 waOn ? getString(R.string.tile_wa_on) : getString(R.string.tile_wa_off),
@@ -142,13 +172,51 @@ public class WatchBridgeTileService extends TileService {
         return fallback;
     }
 
-    private LayoutElementBuilders.LayoutElement buildTitleText(boolean isRepeat) {
-        String title = isRepeat ? getString(R.string.tile_header_repeat) : getString(R.string.app_name);
+    private boolean hasActiveDnd(WearProtocol.WatchStatePayload state, long nowMs) {
+        if (state == null || state.activeDnds == null) return false;
+        for (WearProtocol.TimedDndDto d : state.activeDnds) {
+            if (d != null && (d.untilMs <= 0L || nowMs < d.untilMs)) return true;
+        }
+        return false;
+    }
+
+    private String modeButtonLabel(int profile) {
+        switch (profile) {
+            case WatchPrefsManager.PROFILE_REPEAT:
+                return getString(R.string.tile_mode_repeat);
+            case WatchPrefsManager.PROFILE_WORK:
+                return getString(R.string.tile_mode_work);
+            case WatchPrefsManager.PROFILE_AFTER_HOURS:
+                return getString(R.string.tile_mode_after);
+            default:
+                return getString(R.string.tile_mode_normal);
+        }
+    }
+
+    private int modeButtonColor(int profile) {
+        switch (profile) {
+            case WatchPrefsManager.PROFILE_REPEAT:
+                return 0xFF512DA8;
+            case WatchPrefsManager.PROFILE_WORK:
+                return 0xFF1565C0;
+            case WatchPrefsManager.PROFILE_AFTER_HOURS:
+                return 0xFF283593;
+            default:
+                return 0xFF00695C;
+        }
+    }
+
+    private LayoutElementBuilders.LayoutElement buildTitleText(int profile, boolean dndActive) {
+        boolean isRepeat = profile == WatchPrefsManager.PROFILE_REPEAT;
+        String title = dndActive
+                ? getString(R.string.tile_header_dnd)
+                : (isRepeat ? getString(R.string.tile_header_repeat) : getString(R.string.app_name));
+        int color = dndActive ? 0xFF90CAF9 : (isRepeat ? 0xFFFFD54F : 0xFF80DEEA);
         return new LayoutElementBuilders.Text.Builder()
                 .setText(title)
                 .setFontStyle(new LayoutElementBuilders.FontStyle.Builder()
                         .setSize(DimensionBuilders.sp(14f))
-                        .setColor(ColorBuilders.argb(isRepeat ? 0xFFFFD54F : 0xFF80DEEA))
+                        .setColor(ColorBuilders.argb(color))
                         .build())
                 .build();
     }

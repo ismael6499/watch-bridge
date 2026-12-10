@@ -34,7 +34,7 @@ public class ScheduleAndTimerReceiver extends BroadcastReceiver {
         PrefsManager prefs = new PrefsManager(context);
 
         if (ACTION_REPEAT_AUTO_OFF.equals(action)) {
-            if (prefs.isRepeatMode()) {
+            if (prefs.getActiveProfile() != PrefsManager.PROFILE_NORMAL) {
                 ProfileController.setProfile(context, PrefsManager.PROFILE_NORMAL, 0);
             }
         } else if (ACTION_SNOOZE_WAKEUP.equals(action)) {
@@ -205,6 +205,7 @@ public class ScheduleAndTimerReceiver extends BroadcastReceiver {
                 prefs.getAfterHoursEndHour(),
                 prefs.getAfterHoursEndMin(),
                 prefs.isAfterHoursWeekdaysOnly(),
+                prefs.isAfterHoursDeliverSilentDefault(),
                 nowMs
         );
     }
@@ -235,16 +236,41 @@ public class ScheduleAndTimerReceiver extends BroadcastReceiver {
             boolean globalWeekdaysOnly,
             long nowMs
     ) {
-        if (rule == null) return PrefsManager.AH_BEHAVIOR_NORMAL;
-        int behavior = rule.getEffectiveBehavior(isGroup);
-        if (behavior == PrefsManager.AH_BEHAVIOR_NORMAL) return PrefsManager.AH_BEHAVIOR_NORMAL;
+        return getAfterHoursRuleBehaviorNow(
+                rule, isGroup, manualAfterHoursProfile, autoAfterHoursEnabled,
+                globalStartH, globalStartM, globalEndH, globalEndM, globalWeekdaysOnly, true, nowMs
+        );
+    }
 
-        boolean custom = isGroup ? rule.groupCustomSchedule : rule.directCustomSchedule;
+    public static int getAfterHoursRuleBehaviorNow(
+            PrefsManager.AfterHoursAppRule rule,
+            boolean isGroup,
+            boolean manualAfterHoursProfile,
+            boolean autoAfterHoursEnabled,
+            int globalStartH, int globalStartM,
+            int globalEndH, int globalEndM,
+            boolean globalWeekdaysOnly,
+            boolean defaultDeliverSilent,
+            long nowMs
+    ) {
         Calendar cal = Calendar.getInstance();
         cal.setTimeInMillis(nowMs);
         int nowDow = cal.get(Calendar.DAY_OF_WEEK);
         int nowMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
 
+        if (rule == null) {
+            boolean globalActive = manualAfterHoursProfile
+                    || (autoAfterHoursEnabled && isWithinAfterHoursWindow(
+                            nowDow, nowMin, globalStartH, globalStartM, globalEndH, globalEndM, globalWeekdaysOnly));
+            if (!globalActive) return PrefsManager.AH_BEHAVIOR_NORMAL;
+            return defaultDeliverSilent
+                    ? PrefsManager.AH_BEHAVIOR_DND_SILENT
+                    : PrefsManager.AH_BEHAVIOR_HIDE_VAULT;
+        }
+        int behavior = rule.getEffectiveBehavior(isGroup);
+        if (behavior == PrefsManager.AH_BEHAVIOR_NORMAL) return PrefsManager.AH_BEHAVIOR_NORMAL;
+
+        boolean custom = isGroup ? rule.groupCustomSchedule : rule.directCustomSchedule;
         boolean active;
         if (custom) {
             if (!autoAfterHoursEnabled) {

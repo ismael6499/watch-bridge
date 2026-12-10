@@ -30,8 +30,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class WatchNotifHelper {
 
     public static final String KEY_WATCH_TEXT_REPLY = "key_watch_text_reply";
-    private static final String CHANNEL_WATCH_NORMAL = "watchbridge_watch_normal";
-    private static final String CHANNEL_WATCH_REPEAT = "watchbridge_watch_repeat";
+    private static final String CHANNEL_WATCH_NORMAL = "watchbridge_watch_normal_v4";
+    private static final String CHANNEL_WATCH_REPEAT = "watchbridge_watch_repeat_v4";
     private static final String CHANNEL_WATCH_SILENT = "watchbridge_watch_silent";
     private static final String CHANNEL_WATCH_CALLS = "watchbridge_watch_calls";
     private static final int CALL_NOTIF_ID = 7701;
@@ -363,13 +363,16 @@ public class WatchNotifHelper {
 
     private static void ensureChannels(Context context, NotificationManager nm) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        // Disable channel-level vibration on alert channels so Samsung SystemUI does not
+        // override or collide with WatchHapticHelper's exact custom waveform.
         if (nm.getNotificationChannel(CHANNEL_WATCH_NORMAL) == null) {
             NotificationChannel ch = new NotificationChannel(
                     CHANNEL_WATCH_NORMAL,
                     context.getString(R.string.wear_channel_normal),
                     NotificationManager.IMPORTANCE_HIGH
             );
-            ch.enableVibration(true);
+            ch.enableVibration(false);
+            ch.setSound(null, null);
             nm.createNotificationChannel(ch);
         }
         if (nm.getNotificationChannel(CHANNEL_WATCH_REPEAT) == null) {
@@ -378,7 +381,8 @@ public class WatchNotifHelper {
                     context.getString(R.string.wear_channel_repeat),
                     NotificationManager.IMPORTANCE_HIGH
             );
-            ch.enableVibration(true);
+            ch.enableVibration(false);
+            ch.setSound(null, null);
             nm.createNotificationChannel(ch);
         }
         if (nm.getNotificationChannel(CHANNEL_WATCH_SILENT) == null) {

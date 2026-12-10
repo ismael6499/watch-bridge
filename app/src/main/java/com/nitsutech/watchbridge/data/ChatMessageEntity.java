@@ -38,6 +38,9 @@ public class ChatMessageEntity {
     // Silenced during After-Hours (stored in app Vault/history without alerting watch)
     public boolean isAfterHoursMuted = false;
 
+    // Delivered silently without vibration/sound (After-Hours silent, DND, source-muted, or cooldown)
+    public boolean wasSilenced = false;
+
     // Cached image/sticker path (FileProvider) & compact Base64 thumbnail for Watch
     public String mediaPath = "";
     public String mediaBase64 = "";

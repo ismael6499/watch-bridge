@@ -286,6 +286,15 @@
                 android:visibility="gone"
                 app:cornerRadius="10dp"
                 app:strokeColor="@color/dialog_accent" />
+
+            <TextView
+                android:id="@+id/tv_dnd_trigger_preview"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:textColor="@color/dialog_accent"
+                android:textSize="12sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <!-- SECTION 3: EXCEPTIONS (VIPS, URGENT, SPECIAL PEOPLE) -->

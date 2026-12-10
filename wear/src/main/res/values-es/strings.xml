@@ -12,13 +12,20 @@
     <string name="complication_label">Modo WatchBridge</string>
 
     <string name="tile_header_repeat">🔁 PERSISTENTE ON</string>
+    <string name="tile_header_dnd">🌙 DND ACTIVO</string>
     <string name="tile_repeat_on">🔁 PERSIST. ON</string>
     <string name="tile_repeat_off">🔔 PERSIST. OFF</string>
+    <string name="tile_mode_normal">🔔 Normal</string>
+    <string name="tile_mode_repeat">🔁 Persist.</string>
+    <string name="tile_mode_work">💻 Trabajo</string>
+    <string name="tile_mode_after">🌙 Post-Tr.</string>
+    <string name="tile_dnd_1h">🔕 DND 1h</string>
+    <string name="tile_dnd_resume">▶ Sin DND</string>
     <string name="tile_stop">🛑 PARAR</string>
-    <string name="tile_teams_on">🟣 Teams ON</string>
-    <string name="tile_teams_off">🟣 Teams OFF</string>
-    <string name="tile_wa_on">🟢 WA ON</string>
-    <string name="tile_wa_off">🟢 WA OFF</string>
+    <string name="tile_teams_on">🟣 Teams</string>
+    <string name="tile_teams_off">⚪ Teams</string>
+    <string name="tile_wa_on">🟢 WA</string>
+    <string name="tile_wa_off">⚪ WA</string>
     <string name="tile_open_app">Abrir App</string>
 
     <string name="comp_repeat">🔁 PER</string>
@@ -90,7 +97,7 @@
     <string name="wear_toast_loading_audio">Buscando nota de voz…</string>
     <string name="wear_toast_marked_read">Marcado como leído</string>
     <string name="wear_toast_snoozed">Pospuesto 3 min</string>
-    <string name="wear_toast_snoozed_fmt">Pospuesto %1$d min</string>
+    <string name="wear_toast_snoozed_fmt">Pospuesto %1$d min (→ %2$s)</string>
     <string name="wear_toast_muted_1h">Chat silenciado 1h</string>
     <string name="wear_toast_ringing_phone">Haciendo sonar celular…</string>
     <string name="wear_toast_action_sent">Acción enviada al celular</string>
@@ -136,5 +143,38 @@
     <string name="wear_dnd_indef_tag">Indef.</string>
     <string name="wear_dnd_min_left_fmt">%1$dm</string>
     <string name="wear_toast_dnd_started">No Molestar activado</string>
+    <string name="wear_toast_dnd_started_until_fmt">🌙 No Molestar hasta las %1$s</string>
     <string name="wear_toast_dnd_resumed">Alertas reanudadas</string>
+
+    <!-- Mode Auto-Off Timer on Watch -->
+    <string name="wear_profile_timed_fmt">%1$s • %2$dm (→ %3$s)</string>
+    <string name="wear_btn_mode_timer_manual">⏱️ Timer Modo: Manual</string>
+    <string name="wear_btn_mode_timer_fmt">⏱️ Timer Modo: %1$dm (→ %2$s)</string>
+    <string name="wear_btn_mode_timer_left_fmt">⏱️ Quedan %1$dm (→ %2$s)</string>
+    <string name="wear_timer_title">Timer Modo (→ Normal)</string>
+    <string name="wear_timer_status_active_fmt">%1$s • Quedan %2$dm (→ %3$s)</string>
+    <string name="wear_timer_status_no_timer_fmt">%1$s • Manual (sin timer)</string>
+    <string name="wear_timer_status_default_fmt">Por defecto: %1$dm (si activás → %2$s)</string>
+    <string name="wear_timer_status_manual">Por defecto: Manual (sin apagado)</string>
+    <string name="wear_timer_manual">Manual (Sin Timer)</string>
+    <string name="wear_timer_15m">15m</string>
+    <string name="wear_timer_25m">25m</string>
+    <string name="wear_timer_30m">30m</string>
+    <string name="wear_timer_45m">45m</string>
+    <string name="wear_timer_60m">60m</string>
+    <string name="wear_timer_90m">90m</string>
+    <string name="wear_timer_custom_label">Custom (Minutos):</string>
+    <string name="wear_timer_m_minus10">-10</string>
+    <string name="wear_timer_m_minus1">-1</string>
+    <string name="wear_timer_m_plus1">+1</string>
+    <string name="wear_timer_m_plus10">+10</string>
+    <string name="wear_timer_apply_custom_fmt">⏱️ Poner %1$dm (→ %2$s)</string>
+    <string name="wear_timer_type_custom">✏️ Escribir Minutos…</string>
+    <string name="wear_timer_custom_dlg_title">Minutos Custom</string>
+    <string name="wear_timer_custom_dlg_hint">Minutos (ej. 20)</string>
+    <string name="wear_timer_custom_dlg_preview_fmt">Se activa hasta las %1$s</string>
+    <string name="wear_timer_back_normal">🔔 Volver a Normal Ahora</string>
+    <string name="wear_toast_timer_set_fmt">Timer de modo: %1$dm (→ %2$s)</string>
+    <string name="wear_toast_timer_cleared">Timer quitado (Manual)</string>
+    <string name="wear_toast_invalid_minutes">Ingresá minutos &gt; 0</string>
 </resources>

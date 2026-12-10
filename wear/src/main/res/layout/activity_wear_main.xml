@@ -70,6 +70,24 @@
                     android:visibility="gone" />
 
                 <Button
+                    android:id="@+id/btn_wear_mode_normal"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:backgroundTint="#1E293B"
+                    android:text="@string/wear_btn_normal"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btn_wear_mode_repeat"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:backgroundTint="#512DA8"
+                    android:text="@string/wear_btn_repeat"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp" />
+
+                <Button
                     android:id="@+id/btn_wear_open_dnd"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -89,24 +107,6 @@
                     android:visibility="gone" />
 
                 <Button
-                    android:id="@+id/btn_wear_mode_repeat"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:backgroundTint="#512DA8"
-                    android:text="@string/wear_btn_repeat"
-                    android:textColor="#FFFFFF"
-                    android:textSize="11sp" />
-
-                <Button
-                    android:id="@+id/btn_wear_mode_normal"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:backgroundTint="#1E293B"
-                    android:text="@string/wear_btn_normal"
-                    android:textColor="#FFFFFF"
-                    android:textSize="11sp" />
-
-                <Button
                     android:id="@+id/btn_wear_mode_work"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -121,6 +121,16 @@
                     android:layout_height="wrap_content"
                     android:backgroundTint="#1E293B"
                     android:text="@string/wear_btn_after"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btn_wear_mode_timer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:backgroundTint="#00695C"
+                    android:text="@string/wear_btn_mode_timer_manual"
+                    android:textAllCaps="false"
                     android:textColor="#FFFFFF"
                     android:textSize="11sp" />
 
@@ -793,6 +803,295 @@
                     android:textAllCaps="false"
                     android:textColor="#FFFFFF"
                     android:textSize="11sp" />
+            </LinearLayout>
+
+            <!-- SCREEN 7: MODE AUTO-OFF TIMER (15, 25, 30, 45, 60, 90, CUSTOM -> NORMAL) -->
+            <LinearLayout
+                android:id="@+id/screen_mode_timer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <Button
+                    android:id="@+id/btn_back_mode_timer"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_gravity="center_horizontal"
+                    android:layout_marginBottom="4dp"
+                    android:backgroundTint="#1E293B"
+                    android:text="@string/wear_btn_back"
+                    android:textColor="#80DEEA"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center_horizontal"
+                    android:text="@string/wear_timer_title"
+                    android:textColor="@color/wear_accent"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tv_wear_timer_status"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:layout_marginBottom="6dp"
+                    android:gravity="center"
+                    android:text="@string/wear_timer_status_manual"
+                    android:textColor="#B0BEC5"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btn_wear_timer_manual"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:backgroundTint="#37474F"
+                    android:text="@string/wear_timer_manual"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/btn_wear_timer_15m"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_marginEnd="3dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="#4527A0"
+                        android:insetTop="2dp"
+                        android:insetBottom="2dp"
+                        android:maxLines="1"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
+                        android:text="@string/wear_timer_15m"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btn_wear_timer_25m"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_marginEnd="3dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="#4527A0"
+                        android:insetTop="2dp"
+                        android:insetBottom="2dp"
+                        android:maxLines="1"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
+                        android:text="@string/wear_timer_25m"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btn_wear_timer_30m"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="#4527A0"
+                        android:insetTop="2dp"
+                        android:insetBottom="2dp"
+                        android:maxLines="1"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
+                        android:text="@string/wear_timer_30m"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/btn_wear_timer_45m"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_marginEnd="3dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="#4527A0"
+                        android:insetTop="2dp"
+                        android:insetBottom="2dp"
+                        android:maxLines="1"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
+                        android:text="@string/wear_timer_45m"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btn_wear_timer_60m"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_marginEnd="3dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="#4527A0"
+                        android:insetTop="2dp"
+                        android:insetBottom="2dp"
+                        android:maxLines="1"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
+                        android:text="@string/wear_timer_60m"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btn_wear_timer_90m"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="#4527A0"
+                        android:insetTop="2dp"
+                        android:insetBottom="2dp"
+                        android:maxLines="1"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
+                        android:text="@string/wear_timer_90m"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center_horizontal"
+                    android:layout_marginTop="6dp"
+                    android:text="@string/wear_timer_custom_label"
+                    android:textColor="#B0BEC5"
+                    android:textSize="11sp" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/btn_wear_timer_m_minus10"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="#1E293B"
+                        android:insetTop="2dp"
+                        android:insetBottom="2dp"
+                        android:maxLines="1"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
+                        android:text="@string/wear_timer_m_minus10"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btn_wear_timer_m_minus1"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_marginStart="2dp"
+                        android:layout_marginEnd="2dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="#1E293B"
+                        android:insetTop="2dp"
+                        android:insetBottom="2dp"
+                        android:maxLines="1"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
+                        android:text="@string/wear_timer_m_minus1"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btn_wear_timer_m_plus1"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_marginEnd="2dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="#1E293B"
+                        android:insetTop="2dp"
+                        android:insetBottom="2dp"
+                        android:maxLines="1"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
+                        android:text="@string/wear_timer_m_plus1"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/btn_wear_timer_m_plus10"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="#1E293B"
+                        android:insetTop="2dp"
+                        android:insetBottom="2dp"
+                        android:maxLines="1"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:padding="0dp"
+                        android:text="@string/wear_timer_m_plus10"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <Button
+                    android:id="@+id/btn_wear_timer_apply_custom"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:backgroundTint="#00695C"
+                    android:text="@string/wear_timer_custom_label"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btn_wear_timer_type_custom"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:backgroundTint="#283593"
+                    android:text="@string/wear_timer_type_custom"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp" />
+
+                <Button
+                    android:id="@+id/btn_wear_timer_back_normal"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:backgroundTint="#C62828"
+                    android:text="@string/wear_timer_back_normal"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:textSize="11sp"
+                    android:visibility="gone" />
             </LinearLayout>
 
         </LinearLayout>

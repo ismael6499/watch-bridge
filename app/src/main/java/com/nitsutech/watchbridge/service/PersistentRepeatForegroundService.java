@@ -59,6 +59,7 @@ public class PersistentRepeatForegroundService extends Service {
     public static final String EXTRA_REPEAT_SEC = "repeat_sec";
     public static final String EXTRA_SOUND_MODE = "sound_mode";
     public static final String EXTRA_HAPTIC_PATTERN = "haptic_pattern";
+    public static final String EXTRA_CUSTOM_HAPTIC = "custom_haptic_pattern";
     public static final String EXTRA_HAS_VOICE = "has_voice";
     public static final String EXTRA_MEDIA_B64 = "media_b64";
     public static final String EXTRA_NO_ESCALATION = "no_escalation";
@@ -79,6 +80,7 @@ public class PersistentRepeatForegroundService extends Service {
         public int repeatIntervalSec;
         public int phoneSoundMode;
         public int hapticPattern;
+        public String customHapticPattern = "";
         public long startedAtMs;
         public int attemptCount = 1;
         public boolean disableEscalation = false;
@@ -117,12 +119,22 @@ public class PersistentRepeatForegroundService extends Service {
                                                      int repeatSec, int soundMode, int hapticPattern,
                                                      boolean hasVoice, String mediaB64,
                                                      boolean disableEscalation, long nowMs) {
+        resetSessionTimingForNewAlert(session, sender, text, repeatSec, soundMode, hapticPattern,
+                "", hasVoice, mediaB64, disableEscalation, nowMs);
+    }
+
+    public static void resetSessionTimingForNewAlert(ActiveSession session, String sender, String text,
+                                                     int repeatSec, int soundMode, int hapticPattern,
+                                                     String customHapticPattern,
+                                                     boolean hasVoice, String mediaB64,
+                                                     boolean disableEscalation, long nowMs) {
         if (session == null) return;
         session.senderName = sender;
         session.latestText = text;
         session.repeatIntervalSec = Math.max(3, repeatSec);
         session.phoneSoundMode = soundMode;
         session.hapticPattern = hapticPattern;
+        session.customHapticPattern = customHapticPattern == null ? "" : customHapticPattern;
         session.hasVoiceNote = hasVoice;
         session.mediaBase64 = mediaB64;
         session.disableEscalation = disableEscalation;
@@ -163,6 +175,15 @@ public class PersistentRepeatForegroundService extends Service {
                                      boolean isGroup, boolean isCall, int repeatSec,
                                      int soundMode, int hapticPattern, boolean hasVoice, String mediaB64,
                                      boolean disableEscalation) {
+        enqueueRepeat(context, convKey, pkg, appLabel, convTitle, sender, text,
+                isGroup, isCall, repeatSec, soundMode, hapticPattern, "", hasVoice, mediaB64, disableEscalation);
+    }
+
+    public static void enqueueRepeat(Context context, String convKey, String pkg, String appLabel,
+                                     String convTitle, String sender, String text,
+                                     boolean isGroup, boolean isCall, int repeatSec,
+                                     int soundMode, int hapticPattern, String customHapticPattern,
+                                     boolean hasVoice, String mediaB64, boolean disableEscalation) {
         Intent i = new Intent(context, PersistentRepeatForegroundService.class);
         i.setAction(ACTION_ENQUEUE_REPEAT);
         i.putExtra(EXTRA_CONV_KEY, convKey);
@@ -176,6 +197,7 @@ public class PersistentRepeatForegroundService extends Service {
         i.putExtra(EXTRA_REPEAT_SEC, Math.max(3, repeatSec));
         i.putExtra(EXTRA_SOUND_MODE, soundMode);
         i.putExtra(EXTRA_HAPTIC_PATTERN, hapticPattern);
+        i.putExtra(EXTRA_CUSTOM_HAPTIC, customHapticPattern == null ? "" : customHapticPattern);
         i.putExtra(EXTRA_HAS_VOICE, hasVoice);
         i.putExtra(EXTRA_MEDIA_B64, mediaB64 == null ? "" : mediaB64);
         i.putExtra(EXTRA_NO_ESCALATION, disableEscalation);
@@ -340,6 +362,7 @@ public class PersistentRepeatForegroundService extends Service {
                     intent.getIntExtra(EXTRA_REPEAT_SEC, existing.repeatIntervalSec),
                     intent.getIntExtra(EXTRA_SOUND_MODE, existing.phoneSoundMode),
                     intent.getIntExtra(EXTRA_HAPTIC_PATTERN, existing.hapticPattern),
+                    intent.getStringExtra(EXTRA_CUSTOM_HAPTIC),
                     intent.getBooleanExtra(EXTRA_HAS_VOICE, false),
                     intent.getStringExtra(EXTRA_MEDIA_B64),
                     intent.getBooleanExtra(EXTRA_NO_ESCALATION, false),
@@ -366,6 +389,8 @@ public class PersistentRepeatForegroundService extends Service {
         session.repeatIntervalSec = Math.max(3, intent.getIntExtra(EXTRA_REPEAT_SEC, 12));
         session.phoneSoundMode = intent.getIntExtra(EXTRA_SOUND_MODE, 1);
         session.hapticPattern = intent.getIntExtra(EXTRA_HAPTIC_PATTERN, 0);
+        String customH = intent.getStringExtra(EXTRA_CUSTOM_HAPTIC);
+        session.customHapticPattern = customH == null ? "" : customH;
         session.hasVoiceNote = intent.getBooleanExtra(EXTRA_HAS_VOICE, false);
         session.mediaBase64 = intent.getStringExtra(EXTRA_MEDIA_B64);
         session.disableEscalation = intent.getBooleanExtra(EXTRA_NO_ESCALATION, false);
@@ -502,6 +527,7 @@ public class PersistentRepeatForegroundService extends Service {
         tick.messageText = session.latestText;
         tick.attemptCount = session.attemptCount;
         tick.hapticPattern = escalated ? 3 : session.hapticPattern;
+        tick.customHapticPattern = escalated ? "" : (session.customHapticPattern != null ? session.customHapticPattern : "");
         tick.escalationLevel = escalationLevel;
         tick.notificationKind = lastItem.notificationKind;
         tick.canReply = lastItem.canReply;

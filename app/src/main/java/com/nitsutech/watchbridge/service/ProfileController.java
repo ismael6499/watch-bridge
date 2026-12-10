@@ -30,8 +30,10 @@ import com.nitsutech.watchbridge.receiver.ScheduleAndTimerReceiver;
 import com.nitsutech.watchbridge.wear.WearDataLayerManager;
 import com.nitsutech.watchbridge.widget.BridgeWidgetUpdater;
 
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
@@ -41,28 +43,44 @@ import java.util.Locale;
  */
 public class ProfileController {
 
-    public static void setProfile(Context context, int newProfile, int customRepeatMinutes) {
+    public static long computeEndTimeForMinutes(int minutes, long nowMs) {
+        return minutes > 0 ? nowMs + (minutes * 60_000L) : 0L;
+    }
+
+    public static String formatTriggerTimeHm(long triggerMs) {
+        if (triggerMs <= 0L) return "";
+        return new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(triggerMs));
+    }
+
+    public static long computeModeEndTimeMs(int newProfile, int customMinutes, int defaultMinutes, long nowMs) {
+        if (newProfile == PrefsManager.PROFILE_NORMAL) {
+            return 0L;
+        }
+        int durationMin = customMinutes >= 0 ? customMinutes : defaultMinutes;
+        return computeEndTimeForMinutes(durationMin, nowMs);
+    }
+
+    public static void setProfile(Context context, int newProfile, int customModeMinutes) {
         PrefsManager prefs = new PrefsManager(context);
         int previousProfile = prefs.getActiveProfile();
         prefs.setActiveProfile(newProfile);
 
-        if (newProfile == PrefsManager.PROFILE_REPEAT) {
-            int durationMin = customRepeatMinutes >= 0 ? customRepeatMinutes : prefs.getDefaultRepeatDurationMin();
-            if (durationMin > 0) {
-                long endMs = System.currentTimeMillis() + (durationMin * 60_000L);
-                prefs.setRepeatEndTimeMs(endMs);
-                ScheduleAndTimerReceiver.scheduleRepeatAutoOff(context, endMs);
-            } else {
-                prefs.setRepeatEndTimeMs(0L);
-                ScheduleAndTimerReceiver.cancelRepeatAutoOff(context);
-            }
-            prefs.resetRepeatCounters();
+        long endMs = computeModeEndTimeMs(
+                newProfile, customModeMinutes, prefs.getDefaultRepeatDurationMin(), System.currentTimeMillis());
+        if (endMs > 0L) {
+            prefs.setRepeatEndTimeMs(endMs);
+            ScheduleAndTimerReceiver.scheduleRepeatAutoOff(context, endMs);
         } else {
             prefs.setRepeatEndTimeMs(0L);
             ScheduleAndTimerReceiver.cancelRepeatAutoOff(context);
-            if (previousProfile == PrefsManager.PROFILE_REPEAT) {
-                PersistentRepeatForegroundService.stopRepeatForeground(context);
+        }
+
+        if (newProfile == PrefsManager.PROFILE_REPEAT) {
+            if (previousProfile != PrefsManager.PROFILE_REPEAT) {
+                prefs.resetRepeatCounters();
             }
+        } else if (previousProfile == PrefsManager.PROFILE_REPEAT) {
+            PersistentRepeatForegroundService.stopRepeatForeground(context);
         }
 
         PersistentRepeatForegroundService.stopSessionsSilencedByDnd(context);
@@ -70,6 +88,22 @@ public class ProfileController {
         WearDataLayerManager.syncStateAsync(context);
         context.sendBroadcast(new Intent(PersistentRepeatForegroundService.ACTION_STATE_BROADCAST)
                 .setPackage(context.getPackageName()));
+    }
+
+    public static void setModeTimerDuration(Context context, int minutes) {
+        if (context == null) return;
+        int safeMin = Math.max(0, minutes);
+        PrefsManager prefs = new PrefsManager(context);
+        prefs.setDefaultRepeatDurationMin(safeMin);
+        int active = prefs.getActiveProfile();
+        if (active != PrefsManager.PROFILE_NORMAL) {
+            setProfile(context, active, safeMin);
+        } else {
+            BridgeWidgetUpdater.updateAllWidgets(context);
+            WearDataLayerManager.syncStateAsync(context);
+            context.sendBroadcast(new Intent(PersistentRepeatForegroundService.ACTION_STATE_BROADCAST)
+                    .setPackage(context.getPackageName()));
+        }
     }
 
     public static void startTimedDnd(Context context, PrefsManager.TimedDndRule rule) {
@@ -124,6 +158,7 @@ public class ProfileController {
                         bundle.putCharSequence(ri.getResultKey(), replyText);
                     }
                     RemoteInput.addResultsToIntent(remoteInputs, replyIntent, bundle);
+                    ActionCache.recordOutgoingReply(conversationKey, replyText);
                     cached.replyAction.actionIntent.send(context, 0, replyIntent);
                     dispatchedToOriginalApp = true;
                 } catch (PendingIntent.CanceledException ignored) {
@@ -537,6 +572,7 @@ public class ProfileController {
             entity.notificationKind = parsed.notificationKind;
             entity.canReply = true;
             entity.canMarkRead = true;
+            entity.wasSilenced = decision.silentOnWatch;
             db.chatMessageDao().insert(entity);
 
             List<ChatMessageEntity> thread = db.chatMessageDao().getActiveThreadSync(convKey);
@@ -561,6 +597,7 @@ public class ProfileController {
             tick.messageText = parsed.messageText;
             tick.attemptCount = 1;
             tick.hapticPattern = decision.hapticPattern;
+            tick.customHapticPattern = decision.customHapticPattern;
             tick.escalationLevel = 1;
             tick.notificationKind = parsed.notificationKind;
             tick.canReply = true;
@@ -578,7 +615,8 @@ public class ProfileController {
                         context, convKey, parsed.packageName, parsed.appLabel,
                         parsed.conversationTitle, parsed.senderName, parsed.messageText,
                         false, false, decision.repeatIntervalSec,
-                        decision.phoneSoundMode, decision.hapticPattern, false, ""
+                        decision.phoneSoundMode, decision.hapticPattern, decision.customHapticPattern,
+                        false, "", false
                 );
                 resultMsg = context.getString(R.string.toast_test_normal_repeat_fmt, decision.repeatIntervalSec);
             } else {
@@ -922,6 +960,7 @@ public class ProfileController {
         entity.canReply = true;
         entity.canMarkRead = true;
         entity.wasCoalesced = decision.coalescedByCooldown;
+        entity.wasSilenced = decision.silentOnWatch || decision.coalescedByCooldown;
         db.chatMessageDao().insert(entity);
 
         List<ChatMessageEntity> thread = db.chatMessageDao().getActiveThreadSync(convKey);
@@ -945,6 +984,7 @@ public class ProfileController {
             tick.messageText = parsed.messageText;
             tick.attemptCount = 1;
             tick.hapticPattern = decision.hapticPattern;
+            tick.customHapticPattern = decision.customHapticPattern;
             tick.escalationLevel = 1;
             tick.notificationKind = parsed.notificationKind;
             tick.canReply = true;
@@ -985,6 +1025,7 @@ public class ProfileController {
         tick.messageText = parsed.messageText;
         tick.attemptCount = 1;
         tick.hapticPattern = decision.hapticPattern;
+        tick.customHapticPattern = decision.customHapticPattern;
         tick.escalationLevel = 1;
         tick.notificationKind = parsed.notificationKind;
         tick.canReply = true;
@@ -1004,7 +1045,8 @@ public class ProfileController {
                     context, convKey, parsed.packageName, parsed.appLabel,
                     parsed.conversationTitle, parsed.senderName, parsed.messageText,
                     isGroup, false, decision.repeatIntervalSec,
-                    decision.phoneSoundMode, decision.hapticPattern, false, "", false
+                    decision.phoneSoundMode, decision.hapticPattern, decision.customHapticPattern,
+                    false, "", false
             );
             if (prefs.isProgressiveEscalationEnabled()) {
                 resultMsg = context.getString(

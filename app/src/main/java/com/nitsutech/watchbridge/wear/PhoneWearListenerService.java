@@ -40,6 +40,9 @@ public class PhoneWearListenerService extends WearableListenerService {
             case WearProtocol.CMD_SET_PROFILE:
                 ProfileController.setProfile(this, cmd.valueInt, -1);
                 break;
+            case WearProtocol.CMD_SET_MODE_TIMER:
+                ProfileController.setModeTimerDuration(this, cmd.valueInt);
+                break;
             case WearProtocol.CMD_TOGGLE_APP_RULE:
                 ProfileController.toggleAppEnabled(this, cmd.packageName, cmd.valueBool);
                 break;

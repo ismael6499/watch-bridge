@@ -62,6 +62,8 @@ public class VaultHistoryAdapter extends RecyclerView.Adapter<VaultHistoryAdapte
             badge.append(" • 🌙 ").append(ctx.getString(R.string.after_hours_tag));
         } else if (m.wasCoalesced) {
             badge.append(" • ❄️ ").append(ctx.getString(R.string.coalesced_tag));
+        } else if (m.wasSilenced) {
+            badge.append(" • 🔕 ").append(ctx.getString(R.string.silenced_tag));
         }
 
         h.tvHeader.setText(badge.toString());

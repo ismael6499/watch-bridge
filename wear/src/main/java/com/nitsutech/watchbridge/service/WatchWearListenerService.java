@@ -123,6 +123,14 @@ public class WatchWearListenerService extends WearableListenerService {
                 WatchNotifHelper.cancelForChat(this, raw);
             }
             sendBroadcast(new Intent(ACTION_WATCH_CALL_ENDED).setPackage(getPackageName()));
+        } else if (WearProtocol.PATH_TEST_HAPTIC.equals(path)) {
+            try {
+                WearProtocol.HapticTestPayload p = gson.fromJson(raw, WearProtocol.HapticTestPayload.class);
+                if (p != null) {
+                    WatchHapticHelper.playPattern(this, p.hapticPattern, p.customHapticPattern, 1);
+                }
+            } catch (Exception ignored) {
+            }
         }
     }
 
@@ -169,14 +177,16 @@ public class WatchWearListenerService extends WearableListenerService {
         try {
             PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
             if (pm != null) {
-                wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "WatchBridgeWear:AlertTick");
+                @SuppressWarnings("deprecation")
+                int flags = PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP;
+                wl = pm.newWakeLock(flags, "WatchBridgeWear:AlertTick");
                 wl.acquire(2_500L);
             }
         } catch (Exception ignored) {
         }
         try {
             WatchNotifHelper.postWatchNotification(this, tick, state);
-            WatchHapticHelper.playPattern(this, tick.hapticPattern, tick.escalationLevel);
+            WatchHapticHelper.playPattern(this, tick.hapticPattern, tick.customHapticPattern, tick.escalationLevel);
 
             if (tick.autoTts && tick.senderName != null && tick.messageText != null) {
                 WatchAudioHelper.speakTts(this, tick.appLabel + ", " + tick.senderName + ": " + tick.messageText,

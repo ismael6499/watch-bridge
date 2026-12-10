@@ -38,6 +38,8 @@ public class PrefsManager {
     private static final String KEY_AFTER_HOURS_END_HOUR = "after_hours_end_hour";
     private static final String KEY_AFTER_HOURS_END_MIN = "after_hours_end_min";
     private static final String KEY_AFTER_HOURS_WEEKDAYS_ONLY = "after_hours_weekdays_only";
+    private static final String KEY_AFTER_HOURS_DELIVER_SILENT = "after_hours_deliver_silent";
+    private static final String KEY_AFTER_HOURS_V2_MIGRATED = "after_hours_v2_default_silent_migrated";
     private static final String KEY_AFTER_HOURS_MUTED_APPS = "after_hours_muted_apps_json";
     private static final String KEY_AFTER_HOURS_APP_RULES = "after_hours_app_rules_json";
     private static final String KEY_URGENT_KEYWORDS = "urgent_keywords";
@@ -63,6 +65,9 @@ public class PrefsManager {
     private static final String KEY_GLOBAL_DND_ALLOW_VIPS = "global_dnd_allow_vips";
     private static final String KEY_GLOBAL_DND_ALLOW_URGENT = "global_dnd_allow_urgent";
     private static final String KEY_GLOBAL_DND_ALLOWED_SENDERS = "global_dnd_allowed_senders_json";
+    private static final String KEY_RESPECT_SYSTEM_DND = "respect_system_dnd";
+    private static final String KEY_VAULT_RETENTION_DAYS = "vault_retention_days";
+    private static final String KEY_LAST_VAULT_PRUNE_MS = "last_vault_prune_ms";
 
     private static final String DEFAULT_KEYWORDS = "urgent, urgente, deploy, produccion, producción, caido, caído, llamame, call me";
     public static final String DEFAULT_TEAMS_REPLIES_ES = "Ahí lo reviso|Dame 10 minutos|Estoy en reunión, ya te respondo|Ok, gracias";
@@ -273,15 +278,23 @@ public class PrefsManager {
         prefs.edit().putBoolean(KEY_AFTER_HOURS_WEEKDAYS_ONLY, weekdaysOnly).apply();
     }
 
+    public boolean isAfterHoursDeliverSilentDefault() {
+        return prefs.getBoolean(KEY_AFTER_HOURS_DELIVER_SILENT, true);
+    }
+
+    public void setAfterHoursDeliverSilentDefault(boolean deliverSilent) {
+        prefs.edit().putBoolean(KEY_AFTER_HOURS_DELIVER_SILENT, deliverSilent).apply();
+    }
+
     public static final int AH_BEHAVIOR_NORMAL = 0;
     public static final int AH_BEHAVIOR_DND_SILENT = 1;
     public static final int AH_BEHAVIOR_HIDE_VAULT = 2;
 
     public static class AfterHoursAppRule {
-        public boolean directMuted = false;
-        public boolean groupMuted = false;
-        public int directBehavior = 0; // 0 = legacy default (Vault when directMuted=true), 1 = DND Silent on Watch, 2 = Hide in Vault
-        public int groupBehavior = 0;
+        public boolean directMuted = true;
+        public boolean groupMuted = true;
+        public int directBehavior = AH_BEHAVIOR_DND_SILENT; // 0 = Normal, 1 = DND Silent on Watch, 2 = Hide in Vault
+        public int groupBehavior = AH_BEHAVIOR_DND_SILENT;
         public boolean directCustomSchedule = false;
         public int directStartHour = 18;
         public int directStartMin = 0;
@@ -336,40 +349,35 @@ public class PrefsManager {
     }
 
     public Map<String, AfterHoursAppRule> getAfterHoursAppRules() {
+        boolean v2Migrated = prefs.getBoolean(KEY_AFTER_HOURS_V2_MIGRATED, false);
         if (prefs.contains(KEY_AFTER_HOURS_APP_RULES)) {
             String json = prefs.getString(KEY_AFTER_HOURS_APP_RULES, "{}");
             try {
                 Type type = new TypeToken<HashMap<String, AfterHoursAppRule>>() {}.getType();
                 Map<String, AfterHoursAppRule> map = gson.fromJson(json, type);
-                return map != null ? map : new HashMap<>();
+                Map<String, AfterHoursAppRule> result = map != null ? map : new HashMap<>();
+                if (!v2Migrated) {
+                    int defBehavior = isAfterHoursDeliverSilentDefault() ? AH_BEHAVIOR_DND_SILENT : AH_BEHAVIOR_HIDE_VAULT;
+                    for (AfterHoursAppRule r : result.values()) {
+                        if (r != null) {
+                            r.setEffectiveBehavior(false, defBehavior);
+                            r.setEffectiveBehavior(true, defBehavior);
+                        }
+                    }
+                    prefs.edit()
+                            .putBoolean(KEY_AFTER_HOURS_V2_MIGRATED, true)
+                            .putString(KEY_AFTER_HOURS_APP_RULES, gson.toJson(result))
+                            .apply();
+                }
+                return result;
             } catch (Exception e) {
                 return new HashMap<>();
             }
         }
-        // Migrate legacy per-package mute set into granular 1-on-1 + Group rules
-        Map<String, AfterHoursAppRule> migrated = new HashMap<>();
-        int defStartH = getAfterHoursStartHour();
-        int defStartM = getAfterHoursStartMin();
-        int defEndH = getAfterHoursEndHour();
-        int defEndM = getAfterHoursEndMin();
-        int defMask = isAfterHoursWeekdaysOnly() ? 62 : 127;
-        for (String pkg : getAfterHoursMutedPackages()) {
-            AfterHoursAppRule r = new AfterHoursAppRule();
-            r.directMuted = true;
-            r.groupMuted = true;
-            r.directStartHour = defStartH;
-            r.directStartMin = defStartM;
-            r.directEndHour = defEndH;
-            r.directEndMin = defEndM;
-            r.directDaysMask = defMask;
-            r.groupStartHour = defStartH;
-            r.groupStartMin = defStartM;
-            r.groupEndHour = defEndH;
-            r.groupEndMin = defEndM;
-            r.groupDaysMask = defMask;
-            migrated.put(pkg, r);
+        if (!v2Migrated) {
+            prefs.edit().putBoolean(KEY_AFTER_HOURS_V2_MIGRATED, true).apply();
         }
-        return migrated;
+        return new HashMap<>();
     }
 
     public void setAfterHoursAppRules(Map<String, AfterHoursAppRule> rules) {
@@ -382,21 +390,40 @@ public class PrefsManager {
             }
         }
         prefs.edit()
+                .putBoolean(KEY_AFTER_HOURS_V2_MIGRATED, true)
                 .putString(KEY_AFTER_HOURS_APP_RULES, gson.toJson(clean))
                 .putString(KEY_AFTER_HOURS_MUTED_APPS, gson.toJson(legacyMuted))
                 .apply();
     }
 
     public AfterHoursAppRule getAfterHoursRuleForPackage(String packageName) {
-        if (packageName == null) return new AfterHoursAppRule();
+        if (packageName == null) return buildDefaultAfterHoursRule();
         AfterHoursAppRule r = getAfterHoursAppRules().get(packageName);
-        return r != null ? r.copy() : new AfterHoursAppRule();
+        return r != null ? r.copy() : buildDefaultAfterHoursRule();
+    }
+
+    public AfterHoursAppRule buildDefaultAfterHoursRule() {
+        AfterHoursAppRule def = new AfterHoursAppRule();
+        int defBehavior = isAfterHoursDeliverSilentDefault() ? AH_BEHAVIOR_DND_SILENT : AH_BEHAVIOR_HIDE_VAULT;
+        def.setEffectiveBehavior(false, defBehavior);
+        def.setEffectiveBehavior(true, defBehavior);
+        def.directStartHour = getAfterHoursStartHour();
+        def.directStartMin = getAfterHoursStartMin();
+        def.directEndHour = getAfterHoursEndHour();
+        def.directEndMin = getAfterHoursEndMin();
+        def.directDaysMask = isAfterHoursWeekdaysOnly() ? 62 : 127;
+        def.groupStartHour = def.directStartHour;
+        def.groupStartMin = def.directStartMin;
+        def.groupEndHour = def.directEndHour;
+        def.groupEndMin = def.directEndMin;
+        def.groupDaysMask = def.directDaysMask;
+        return def;
     }
 
     public void setAfterHoursRuleForPackage(String packageName, AfterHoursAppRule rule) {
         if (packageName == null) return;
         Map<String, AfterHoursAppRule> map = getAfterHoursAppRules();
-        if (rule == null || (!rule.directMuted && !rule.groupMuted && !rule.directCustomSchedule && !rule.groupCustomSchedule)) {
+        if (rule == null) {
             map.remove(packageName);
         } else {
             map.put(packageName, rule.copy());
@@ -828,5 +855,33 @@ public class PrefsManager {
     public void setGlobalDndAllowedSenders(List<String> senders) {
         List<String> clean = senders != null ? senders : new ArrayList<>();
         prefs.edit().putString(KEY_GLOBAL_DND_ALLOWED_SENDERS, gson.toJson(clean)).apply();
+    }
+
+    public boolean isRespectSystemDndEnabled() {
+        return prefs.getBoolean(KEY_RESPECT_SYSTEM_DND, true);
+    }
+
+    public void setRespectSystemDndEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_RESPECT_SYSTEM_DND, enabled).apply();
+    }
+
+    public int getVaultRetentionDays() {
+        return prefs.getInt(KEY_VAULT_RETENTION_DAYS, 14);
+    }
+
+    public void setVaultRetentionDays(int days) {
+        prefs.edit().putInt(KEY_VAULT_RETENTION_DAYS, Math.max(0, days)).apply();
+    }
+
+    public void pruneExpiredHistoryIfNeeded(Context context) {
+        int days = getVaultRetentionDays();
+        if (days <= 0 || context == null) return;
+        long now = System.currentTimeMillis();
+        long lastPrune = prefs.getLong(KEY_LAST_VAULT_PRUNE_MS, 0L);
+        if (now - lastPrune < 6 * 3_600_000L) return;
+        prefs.edit().putLong(KEY_LAST_VAULT_PRUNE_MS, now).apply();
+        long cutoff = now - (days * 86_400_000L);
+        AppDatabase db = AppDatabase.getInstance(context);
+        db.executor().execute(() -> db.chatMessageDao().deleteExpiredDismissedSync(cutoff));
     }
 }

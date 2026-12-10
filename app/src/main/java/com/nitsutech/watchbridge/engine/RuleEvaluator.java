@@ -1,6 +1,7 @@
 package com.nitsutech.watchbridge.engine;
 
 import android.app.KeyguardManager;
+import android.app.NotificationManager;
 import android.content.Context;
 import android.os.PowerManager;
 
@@ -28,6 +29,7 @@ public class RuleEvaluator {
         public int cooldownSec = 10;
         public int phoneSoundMode = 1; // 0 watch only, 1 watch+phone, 2 loud phone alarm
         public int hapticPattern = 0;
+        public String customHapticPattern = "";
         public String matchedRuleName = "Default";
     }
 
@@ -73,6 +75,7 @@ public class RuleEvaluator {
             d.shouldRepeat = allowRepeatNow && (matchedSender.actionMode == 0 || d.isVip || d.isUrgentKeyword);
             d.phoneSoundMode = matchedSender.phoneAlarmOverride ? 2 : appRule.phoneSoundMode;
             d.hapticPattern = (d.isVip || d.isUrgentKeyword) ? 3 : appRule.hapticPattern;
+            d.customHapticPattern = (d.isVip || d.isUrgentKeyword) ? "" : (appRule.customHapticPattern != null ? appRule.customHapticPattern : "");
         } else {
             // 3. Priority 2: App-level & Chat-Type rule
             if (!appRule.enabled && !d.isUrgentKeyword) {
@@ -91,7 +94,8 @@ public class RuleEvaluator {
             d.repeatIntervalSec = msg.isGroup ? Math.max(3, appRule.groupRepeatIntervalSec) : Math.max(3, appRule.directRepeatIntervalSec);
             d.cooldownSec = msg.isGroup ? Math.max(0, appRule.groupCooldownSec) : Math.max(0, appRule.directCooldownSec);
             d.phoneSoundMode = appRule.phoneSoundMode;
-            d.hapticPattern = msg.isGroup ? 2 : appRule.hapticPattern;
+            d.hapticPattern = (d.isUrgentKeyword || msg.isIncomingCall) ? 3 : appRule.hapticPattern;
+            d.customHapticPattern = (d.isUrgentKeyword || msg.isIncomingCall) ? "" : (appRule.customHapticPattern != null ? appRule.customHapticPattern : "");
         }
 
         // Call Boost during Repeat Mode (or whenever repeating across modes is enabled)
@@ -124,6 +128,7 @@ public class RuleEvaluator {
         PrefsManager.AfterHoursAppRule effectiveAh = ahOverride != null
                 ? ahOverride
                 : prefs.getAfterHoursRuleForPackage(msg.packageName);
+        boolean sysDnd = prefs.isRespectSystemDndEnabled() && isSystemDndActive(context);
         DndEngine.DndResolution dndRes = DndEngine.resolve(
                 msg,
                 appRule,
@@ -141,6 +146,11 @@ public class RuleEvaluator {
                 prefs.getAfterHoursEndHour(),
                 prefs.getAfterHoursEndMin(),
                 prefs.isAfterHoursWeekdaysOnly(),
+                prefs.isAfterHoursDeliverSilentDefault(),
+                sysDnd,
+                prefs.isGlobalDndAllowVips(),
+                prefs.isGlobalDndAllowUrgent(),
+                prefs.getGlobalDndAllowedSenders(),
                 nowMs
         );
 
@@ -217,6 +227,7 @@ public class RuleEvaluator {
         boolean isUrgent = containsUrgentKeyword(msg.senderName + " " + msg.messageText, prefs.getUrgentKeywordsList());
         int profile = prefs.getActiveProfile();
 
+        boolean sysDnd = prefs.isRespectSystemDndEnabled() && isSystemDndActive(context);
         DndEngine.DndResolution res = DndEngine.resolve(
                 msg,
                 appRule,
@@ -234,9 +245,27 @@ public class RuleEvaluator {
                 prefs.getAfterHoursEndHour(),
                 prefs.getAfterHoursEndMin(),
                 prefs.isAfterHoursWeekdaysOnly(),
+                prefs.isAfterHoursDeliverSilentDefault(),
+                sysDnd,
+                prefs.isGlobalDndAllowVips(),
+                prefs.isGlobalDndAllowUrgent(),
+                prefs.getGlobalDndAllowedSenders(),
                 nowMs
         );
         return res.silenceOnWatch || res.hideAfterHoursVault;
+    }
+
+    public static boolean isSystemDndActive(Context context) {
+        if (context == null) return false;
+        try {
+            NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return false;
+            int filter = nm.getCurrentInterruptionFilter();
+            return filter != NotificationManager.INTERRUPTION_FILTER_ALL
+                    && filter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     public static boolean shouldSilenceOnWatch(

@@ -78,6 +78,15 @@
                 android:text="@string/dlg_ah_weekdays_only"
                 android:textColor="@color/text_primary"
                 android:textSize="13sp" />
+
+            <CheckBox
+                android:id="@+id/cb_ah_global_deliver_silent"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="@string/dlg_ah_global_deliver_silent"
+                android:textColor="@color/text_primary"
+                android:textSize="13sp" />
         </LinearLayout>
 
         <LinearLayout

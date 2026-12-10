@@ -236,6 +236,136 @@ public class DndEngineTest {
     }
 
     @Test
+    public void afterHoursDefaultsAllAppsToSilentAndHonorsCheckboxAndExceptions() {
+        Calendar cal = Calendar.getInstance();
+        cal.set(2026, Calendar.DECEMBER, 2, 19, 30, 0);
+        long t1930 = cal.getTimeInMillis();
+
+        AppRuleEntity wa = appRule(AppDatabase.PKG_WHATSAPP, "WhatsApp");
+        AppRuleEntity teams = appRule(AppDatabase.PKG_TEAMS, "Teams");
+
+        // 1. No per-app rule + default deliver silent = true -> all apps arrive silently on Watch
+        DndEngine.DndResolution waSilent = DndEngine.resolve(
+                msg(AppDatabase.PKG_WHATSAPP, "Carlos", "Carlos", false, false),
+                wa, null, false, false, PrefsManager.PROFILE_AFTER_HOURS,
+                null, null, null, null, true, 18, 0, 9, 0, true, true, t1930);
+        assertTrue(waSilent.silenceOnWatch);
+        assertFalse(waSilent.hideAfterHoursVault);
+
+        DndEngine.DndResolution teamsGroupSilent = DndEngine.resolve(
+                msg(AppDatabase.PKG_TEAMS, "Ana", "Deploys", true, false),
+                teams, null, false, false, PrefsManager.PROFILE_AFTER_HOURS,
+                null, null, null, null, true, 18, 0, 9, 0, true, true, t1930);
+        assertTrue(teamsGroupSilent.silenceOnWatch);
+        assertFalse(teamsGroupSilent.hideAfterHoursVault);
+
+        // 2. Global checkbox unchecked (default deliver silent = false) -> hidden in Vault
+        DndEngine.DndResolution waHidden = DndEngine.resolve(
+                msg(AppDatabase.PKG_WHATSAPP, "Carlos", "Carlos", false, false),
+                wa, null, false, false, PrefsManager.PROFILE_AFTER_HOURS,
+                null, null, null, null, true, 18, 0, 9, 0, true, false, t1930);
+        assertTrue(waHidden.hideAfterHoursVault);
+        assertFalse(waHidden.silenceOnWatch);
+
+        // 3. Exceptions: VIPs, Urgent Keywords, and Incoming Calls still alert normally
+        DndEngine.DndResolution vipRes = DndEngine.resolve(
+                msg(AppDatabase.PKG_WHATSAPP, "Jefe", "Jefe", false, false),
+                wa, null, true, false, PrefsManager.PROFILE_AFTER_HOURS,
+                null, null, null, null, true, 18, 0, 9, 0, true, true, t1930);
+        assertFalse(vipRes.silenceOnWatch);
+        assertFalse(vipRes.hideAfterHoursVault);
+
+        DndEngine.DndResolution urgentRes = DndEngine.resolve(
+                msg(AppDatabase.PKG_TEAMS, "Ana", "Ana", false, false),
+                teams, null, false, true, PrefsManager.PROFILE_AFTER_HOURS,
+                null, null, null, null, true, 18, 0, 9, 0, true, true, t1930);
+        assertFalse(urgentRes.silenceOnWatch);
+        assertFalse(urgentRes.hideAfterHoursVault);
+
+        DndEngine.DndResolution callRes = DndEngine.resolve(
+                msg(AppDatabase.PKG_WHATSAPP, "Carlos", "Carlos", false, true),
+                wa, null, false, false, PrefsManager.PROFILE_AFTER_HOURS,
+                null, null, null, null, true, 18, 0, 9, 0, true, true, t1930);
+        assertFalse(callRes.silenceOnWatch);
+        assertFalse(callRes.hideAfterHoursVault);
+
+        // 4. Individual per-app/type NORMAL & custom schedule overrides
+        PrefsManager.AfterHoursAppRule customWa = new PrefsManager.AfterHoursAppRule();
+        customWa.setEffectiveBehavior(false, PrefsManager.AH_BEHAVIOR_NORMAL);
+        customWa.setEffectiveBehavior(true, PrefsManager.AH_BEHAVIOR_HIDE_VAULT);
+        customWa.groupCustomSchedule = true;
+        customWa.groupStartHour = 22;
+        customWa.groupStartMin = 0;
+        customWa.groupEndHour = 8;
+        customWa.groupEndMin = 0;
+        customWa.groupDaysMask = 127;
+
+        DndEngine.DndResolution waDirectNormal = DndEngine.resolve(
+                msg(AppDatabase.PKG_WHATSAPP, "Carlos", "Carlos", false, false),
+                wa, null, false, false, PrefsManager.PROFILE_AFTER_HOURS,
+                null, null, null, customWa, true, 18, 0, 9, 0, true, true, t1930);
+        assertFalse(waDirectNormal.silenceOnWatch);
+        assertFalse(waDirectNormal.hideAfterHoursVault);
+
+        // At 19:30, group custom schedule (22:00-08:00) is not active yet -> alerts normally
+        DndEngine.DndResolution waGroupBeforeCustom = DndEngine.resolve(
+                msg(AppDatabase.PKG_WHATSAPP, "Carlos", "Familia", true, false),
+                wa, null, false, false, PrefsManager.PROFILE_AFTER_HOURS,
+                null, null, null, customWa, true, 18, 0, 9, 0, true, true, t1930);
+        assertFalse(waGroupBeforeCustom.silenceOnWatch);
+        assertFalse(waGroupBeforeCustom.hideAfterHoursVault);
+
+        // At 23:00, group custom schedule (22:00-08:00) IS active -> hidden in Vault
+        cal.set(2026, Calendar.DECEMBER, 2, 23, 0, 0);
+        long t2300 = cal.getTimeInMillis();
+        DndEngine.DndResolution waGroupInsideCustom = DndEngine.resolve(
+                msg(AppDatabase.PKG_WHATSAPP, "Carlos", "Familia", true, false),
+                wa, null, false, false, PrefsManager.PROFILE_AFTER_HOURS,
+                null, null, null, customWa, true, 18, 0, 9, 0, true, true, t2300);
+        assertTrue(waGroupInsideCustom.hideAfterHoursVault);
+        assertFalse(waGroupInsideCustom.silenceOnWatch);
+    }
+
+    @Test
+    public void systemDndSilencesAlertsAndRespectsVipAndSenderExceptions() {
+        long now = 5_000_000L;
+        AppRuleEntity wa = appRule(AppDatabase.PKG_WHATSAPP, "WhatsApp");
+
+        // Regular message while System DND is active -> silenced on Watch
+        DndEngine.DndResolution regular = DndEngine.resolve(
+                msg(AppDatabase.PKG_WHATSAPP, "Carlos", "Carlos", false, false),
+                wa, null, false, false, PrefsManager.PROFILE_NORMAL,
+                null, null, null, null, false, 18, 0, 9, 0, true, true,
+                true, true, false, Collections.singletonList("Mama"), now);
+        assertTrue(regular.silenceOnWatch);
+        assertFalse(regular.hideAfterHoursVault);
+
+        // VIP breaks through System DND when allowVips=true
+        DndEngine.DndResolution vipAllowed = DndEngine.resolve(
+                msg(AppDatabase.PKG_WHATSAPP, "Jefe", "Jefe", false, false),
+                wa, null, true, false, PrefsManager.PROFILE_NORMAL,
+                null, null, null, null, false, 18, 0, 9, 0, true, true,
+                true, true, false, null, now);
+        assertFalse(vipAllowed.silenceOnWatch);
+
+        // VIP silenced when allowVips=false
+        DndEngine.DndResolution vipBlocked = DndEngine.resolve(
+                msg(AppDatabase.PKG_WHATSAPP, "Jefe", "Jefe", false, false),
+                wa, null, true, false, PrefsManager.PROFILE_NORMAL,
+                null, null, null, null, false, 18, 0, 9, 0, true, true,
+                true, false, false, null, now);
+        assertTrue(vipBlocked.silenceOnWatch);
+
+        // Special allowed sender breaks through System DND
+        DndEngine.DndResolution mama = DndEngine.resolve(
+                msg(AppDatabase.PKG_WHATSAPP, "Mama", "Mama", false, false),
+                wa, null, false, false, PrefsManager.PROFILE_NORMAL,
+                null, null, null, null, false, 18, 0, 9, 0, true, true,
+                true, false, false, Collections.singletonList("Mama"), now);
+        assertFalse(mama.silenceOnWatch);
+    }
+
+    @Test
     public void computeNextOccurrenceRollsToTomorrowWhenTimeAlreadyPassed() {
         Calendar cal = Calendar.getInstance();
         cal.set(2026, Calendar.DECEMBER, 2, 15, 0, 0);

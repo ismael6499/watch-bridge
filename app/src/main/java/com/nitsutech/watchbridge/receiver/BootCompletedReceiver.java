@@ -16,15 +16,13 @@ public class BootCompletedReceiver extends BroadcastReceiver {
         PrefsManager prefs = new PrefsManager(context);
         ScheduleAndTimerReceiver.evaluateNowAndReschedule(context, prefs);
         ScheduleAndTimerReceiver.scheduleNextDndExpirationAlarm(context, prefs);
-        if (prefs.isRepeatMode()) {
+        if (prefs.getActiveProfile() != PrefsManager.PROFILE_NORMAL) {
             long end = prefs.getRepeatEndTimeMs();
             if (end > 0 && System.currentTimeMillis() >= end) {
                 prefs.setActiveProfile(PrefsManager.PROFILE_NORMAL);
                 prefs.setRepeatEndTimeMs(0L);
-            } else {
-                if (end > 0) {
-                    ScheduleAndTimerReceiver.scheduleRepeatAutoOff(context, end);
-                }
+            } else if (end > 0) {
+                ScheduleAndTimerReceiver.scheduleRepeatAutoOff(context, end);
             }
         }
         BridgeWidgetUpdater.updateAllWidgets(context);

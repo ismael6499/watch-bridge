@@ -105,6 +105,31 @@ public class WearDataLayerManager {
         IO_EXEC.execute(() -> sendAlertTickBlocking(appCtx, tick));
     }
 
+    public static void sendHapticTestAsync(Context context, int hapticPattern, String customPattern, java.util.function.Consumer<Boolean> onResult) {
+        final Context appCtx = context.getApplicationContext();
+        IO_EXEC.execute(() -> {
+            boolean sent = false;
+            try {
+                WearProtocol.HapticTestPayload payload = new WearProtocol.HapticTestPayload();
+                payload.hapticPattern = hapticPattern;
+                payload.customHapticPattern = customPattern == null ? "" : customPattern;
+                byte[] bytes = GSON.toJson(payload).getBytes(StandardCharsets.UTF_8);
+                List<Node> nodes = Tasks.await(Wearable.getNodeClient(appCtx).getConnectedNodes());
+                if (nodes != null && !nodes.isEmpty()) {
+                    for (Node node : nodes) {
+                        Tasks.await(Wearable.getMessageClient(appCtx)
+                                .sendMessage(node.getId(), WearProtocol.PATH_TEST_HAPTIC, bytes));
+                        sent = true;
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            if (onResult != null) {
+                onResult.accept(sent);
+            }
+        });
+    }
+
     public static void sendCallEndedAsync(Context context, String conversationKey) {
         final Context appCtx = context.getApplicationContext();
         IO_EXEC.execute(() -> {
@@ -287,6 +312,11 @@ public class WearDataLayerManager {
                 WearProtocol.MessageDto dto = toMessageDto(m);
                 if (!conv.messages.isEmpty()) {
                     dto.mediaBase64 = "";
+                } else if (m.wasSilenced) {
+                    conv.hasSilenced = true;
+                }
+                if (m.wasSilenced) {
+                    conv.hasSilenced = true;
                 }
                 conv.messages.add(0, dto);
             }
@@ -319,6 +349,7 @@ public class WearDataLayerManager {
         dto.isOutgoing = m.isOutgoing;
         dto.isDeletedBySender = m.isDeletedBySender;
         dto.isRead = m.isRead;
+        dto.wasSilenced = m.wasSilenced;
         dto.notificationKind = m.notificationKind;
         dto.canReply = m.canReply;
         dto.canMarkRead = m.canMarkRead;

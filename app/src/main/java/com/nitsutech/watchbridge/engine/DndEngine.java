@@ -92,6 +92,63 @@ public class DndEngine {
             boolean ahWeekdaysOnly,
             long nowMs
     ) {
+        return resolve(
+                msg, appRule, matchedSender, isVip, isUrgentKeyword, activeProfile,
+                activeTimedRules, modeConfig, afterHoursModeConfig, ahRule,
+                autoAfterHoursEnabled, ahStartH, ahStartM, ahEndH, ahEndM,
+                ahWeekdaysOnly, true, nowMs
+        );
+    }
+
+    public static DndResolution resolve(
+            ParsedMessage msg,
+            AppRuleEntity appRule,
+            SenderRuleEntity matchedSender,
+            boolean isVip,
+            boolean isUrgentKeyword,
+            int activeProfile,
+            List<PrefsManager.TimedDndRule> activeTimedRules,
+            PrefsManager.ModeDndConfig modeConfig,
+            PrefsManager.ModeDndConfig afterHoursModeConfig,
+            PrefsManager.AfterHoursAppRule ahRule,
+            boolean autoAfterHoursEnabled,
+            int ahStartH, int ahStartM,
+            int ahEndH, int ahEndM,
+            boolean ahWeekdaysOnly,
+            boolean ahDeliverSilentDefault,
+            long nowMs
+    ) {
+        return resolve(
+                msg, appRule, matchedSender, isVip, isUrgentKeyword, activeProfile,
+                activeTimedRules, modeConfig, afterHoursModeConfig, ahRule,
+                autoAfterHoursEnabled, ahStartH, ahStartM, ahEndH, ahEndM,
+                ahWeekdaysOnly, ahDeliverSilentDefault,
+                false, true, false, null, nowMs
+        );
+    }
+
+    public static DndResolution resolve(
+            ParsedMessage msg,
+            AppRuleEntity appRule,
+            SenderRuleEntity matchedSender,
+            boolean isVip,
+            boolean isUrgentKeyword,
+            int activeProfile,
+            List<PrefsManager.TimedDndRule> activeTimedRules,
+            PrefsManager.ModeDndConfig modeConfig,
+            PrefsManager.ModeDndConfig afterHoursModeConfig,
+            PrefsManager.AfterHoursAppRule ahRule,
+            boolean autoAfterHoursEnabled,
+            int ahStartH, int ahStartM,
+            int ahEndH, int ahEndM,
+            boolean ahWeekdaysOnly,
+            boolean ahDeliverSilentDefault,
+            boolean systemDndActive,
+            boolean systemDndAllowVips,
+            boolean systemDndAllowUrgent,
+            List<String> systemDndAllowedSenders,
+            long nowMs
+    ) {
         DndResolution res = new DndResolution();
         if (msg == null) return res;
 
@@ -202,15 +259,16 @@ public class DndEngine {
                 ahStartH, ahStartM,
                 ahEndH, ahEndM,
                 ahWeekdaysOnly,
+                ahDeliverSilentDefault,
                 nowMs
         );
-        if (ahBehavior != PrefsManager.AH_BEHAVIOR_NORMAL) {
+        if (ahBehavior != PrefsManager.AH_BEHAVIOR_NORMAL && !isCall) {
             boolean ahAllowVips = afterHoursModeConfig == null || afterHoursModeConfig.allowVips;
             boolean ahAllowUrgent = afterHoursModeConfig == null || afterHoursModeConfig.allowUrgentKeywords;
             List<String> ahAllowed = afterHoursModeConfig != null ? afterHoursModeConfig.allowedSenders : null;
             boolean bypassed = isBypassedByRuleExceptions(msg, isVip, isUrgentKeyword, ahAllowVips, ahAllowUrgent, ahAllowed);
             if (!bypassed) {
-                if (ahBehavior == PrefsManager.AH_BEHAVIOR_HIDE_VAULT && !isCall) {
+                if (ahBehavior == PrefsManager.AH_BEHAVIOR_HIDE_VAULT) {
                     res.hideAfterHoursVault = true;
                     res.matchedDndLabel = "After-Hours";
                     return res;
@@ -255,7 +313,7 @@ public class DndEngine {
         }
 
         // =====================================================================
-        // LAYER 4: GLOBAL TIMED DND
+        // LAYER 4: GLOBAL TIMED DND & SYSTEM ANDROID DND
         // =====================================================================
         PrefsManager.TimedDndRule timedGlobal = findBestTimedScopedRule(
                 PrefsManager.DND_TARGET_GLOBAL, "", isGroup, activeTimedRules, nowMs);
@@ -264,6 +322,15 @@ public class DndEngine {
                     timedGlobal.allowVips, timedGlobal.allowUrgentKeywords, timedGlobal.allowedSenders)) {
                 res.silenceOnWatch = true;
                 res.matchedDndLabel = timedGlobal.targetLabel;
+                return res;
+            }
+        }
+
+        if (systemDndActive) {
+            if (!isBypassedByRuleExceptions(msg, isVip, isUrgentKeyword,
+                    systemDndAllowVips, systemDndAllowUrgent, systemDndAllowedSenders)) {
+                res.silenceOnWatch = true;
+                res.matchedDndLabel = "System DND";
                 return res;
             }
         }

@@ -7,6 +7,11 @@ import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
+import android.text.TextUtils;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 
 /**
  * Custom differentiated haptic waveforms for Galaxy Watch 8 Classic:
@@ -14,10 +19,94 @@ import android.os.VibratorManager;
  * 1 = WhatsApp Long-Short
  * 2 = Group Short Tap
  * 3 = Urgent / Progressive Escalation Wake-Up
+ * 4 = User Custom Pattern
  */
 public class WatchHapticHelper {
 
+    public static long[] parseCustomTimings(String raw) {
+        if (TextUtils.isEmpty(raw)) {
+            return new long[]{0, 220, 180, 220};
+        }
+        String[] parts = raw.split("[,;\\s]+");
+        List<Long> vals = new ArrayList<>();
+        for (String p : parts) {
+            if (p == null || p.trim().isEmpty()) continue;
+            try {
+                long ms = Long.parseLong(p.trim());
+                if (ms > 0) {
+                    vals.add(Math.max(40L, Math.min(2000L, ms)));
+                    if (vals.size() >= 16) break;
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        if (vals.isEmpty()) {
+            return new long[]{0, 220, 180, 220};
+        }
+        long[] timings = new long[vals.size() + 1];
+        timings[0] = 0L;
+        for (int i = 0; i < vals.size(); i++) {
+            timings[i + 1] = vals.get(i);
+        }
+        return timings;
+    }
+
+    public static long[] resolveTimings(int patternId, String customPattern, int escalationLevel) {
+        if (escalationLevel >= 3 || patternId == 3) {
+            return new long[]{0, 380, 150, 380, 150, 480};
+        }
+        if (patternId == 4) {
+            return parseCustomTimings(customPattern);
+        }
+        if (patternId == 1) {
+            // WhatsApp Long-Short
+            return new long[]{0, 380, 180, 140};
+        }
+        if (patternId == 2) {
+            // Group Short Double Tap
+            return new long[]{0, 130, 160, 130};
+        }
+        if (escalationLevel == 2) {
+            return new long[]{0, 240, 180, 240};
+        }
+        // 0 = Teams Double Pulse
+        return new long[]{0, 220, 180, 220};
+    }
+
+    public static int[] resolveAmplitudes(int patternId, int len, int escalationLevel) {
+        int[] amps = new int[len];
+        if (escalationLevel >= 3 || patternId == 3) {
+            for (int i = 1; i < len; i += 2) amps[i] = 255;
+            return amps;
+        }
+        if (patternId == 1 && len == 4) {
+            amps[1] = 240;
+            amps[3] = 170;
+            return amps;
+        }
+        int level = (escalationLevel == 2) ? 240 : 225;
+        for (int i = 1; i < len; i += 2) {
+            amps[i] = level;
+        }
+        return amps;
+    }
+
+    public static String channelKey(int patternId, String customPattern, int escalationLevel) {
+        if (escalationLevel >= 3 || patternId == 3) return "p3";
+        if (patternId == 4) {
+            long[] t = parseCustomTimings(customPattern);
+            return "c_" + Integer.toHexString(Arrays.hashCode(t));
+        }
+        if (patternId == 1) return "p1";
+        if (patternId == 2) return "p2";
+        return escalationLevel == 2 ? "p0_e2" : "p0";
+    }
+
     public static void playPattern(Context context, int patternId, int escalationLevel) {
+        playPattern(context, patternId, "", escalationLevel);
+    }
+
+    public static void playPattern(Context context, int patternId, String customPattern, int escalationLevel) {
         try {
             Vibrator vibrator;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -28,41 +117,22 @@ public class WatchHapticHelper {
             }
             if (vibrator == null || !vibrator.hasVibrator()) return;
 
-            long[] timings;
-            int[] amplitudes;
-
-            if (escalationLevel >= 3 || patternId == 3) {
-                // Strong wake-up rhythm
-                timings = new long[]{0, 400, 120, 400, 120, 500, 120, 500};
-                amplitudes = new int[]{0, 255, 0, 255, 0, 255, 0, 255};
-            } else if (patternId == 0) {
-                // Teams Double Pulse
-                timings = new long[]{0, 180, 90, 180};
-                amplitudes = new int[]{0, 210, 0, 210};
-            } else if (patternId == 1) {
-                // WhatsApp Long-Short
-                timings = new long[]{0, 320, 100, 120};
-                amplitudes = new int[]{0, 220, 0, 160};
-            } else if (escalationLevel == 2) {
-                // Group Medium Double Tap
-                timings = new long[]{0, 200, 90, 200};
-                amplitudes = new int[]{0, 235, 0, 235};
+            long[] timings = resolveTimings(patternId, customPattern, escalationLevel);
+            VibrationEffect effect;
+            if (vibrator.hasAmplitudeControl()) {
+                int[] amplitudes = resolveAmplitudes(patternId, timings.length, escalationLevel);
+                effect = VibrationEffect.createWaveform(timings, amplitudes, -1);
             } else {
-                // Group Short Double Tap
-                timings = new long[]{0, 160, 80, 160};
-                amplitudes = new int[]{0, 210, 0, 210};
+                effect = VibrationEffect.createWaveform(timings, -1);
             }
-
-            boolean isAlarmUsage = escalationLevel >= 3 || patternId == 3;
-            VibrationEffect effect = VibrationEffect.createWaveform(timings, amplitudes, -1);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 VibrationAttributes attrs = new VibrationAttributes.Builder()
-                        .setUsage(isAlarmUsage ? VibrationAttributes.USAGE_ALARM : VibrationAttributes.USAGE_NOTIFICATION)
+                        .setUsage(VibrationAttributes.USAGE_ALARM)
                         .build();
                 vibrator.vibrate(effect, attrs);
             } else {
                 AudioAttributes attrs = new AudioAttributes.Builder()
-                        .setUsage(isAlarmUsage ? AudioAttributes.USAGE_ALARM : AudioAttributes.USAGE_NOTIFICATION)
+                        .setUsage(AudioAttributes.USAGE_ALARM)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build();
                 vibrator.vibrate(effect, attrs);

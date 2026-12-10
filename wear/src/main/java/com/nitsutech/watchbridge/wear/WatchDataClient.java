@@ -53,6 +53,13 @@ public class WatchDataClient {
         sendCommandAsync(context, cmd);
     }
 
+    public static void setModeTimer(Context context, int minutes) {
+        WearProtocol.WatchCommand cmd = new WearProtocol.WatchCommand();
+        cmd.action = WearProtocol.CMD_SET_MODE_TIMER;
+        cmd.valueInt = Math.max(0, minutes);
+        sendCommandAsync(context, cmd);
+    }
+
     public static void toggleApp(Context context, String packageName, boolean enabled) {
         WearProtocol.WatchCommand cmd = new WearProtocol.WatchCommand();
         cmd.action = WearProtocol.CMD_TOGGLE_APP_RULE;

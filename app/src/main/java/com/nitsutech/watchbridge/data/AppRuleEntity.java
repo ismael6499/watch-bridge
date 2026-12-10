@@ -30,8 +30,11 @@ public class AppRuleEntity {
     // 0 = Watch Only, 1 = Watch + Phone Notification/Vibrate, 2 = Watch + Loud Phone Alarm
     public int phoneSoundMode = 1;
 
-    // 0 = Teams Double Pulse, 1 = WhatsApp Long-Short, 2 = Group Short, 3 = Urgent Escalating
+    // 0 = Teams Double Pulse, 1 = WhatsApp Long-Short, 2 = Group Short, 3 = Urgent Escalating, 4 = Custom
     public int hapticPattern = 0;
+
+    // Comma-separated durations in ms (vibrate, pause, vibrate, ...), used when hapticPattern == 4
+    public String customHapticPattern = "";
 
     // Watch Silent Mode: 0 = Off/Follow Mode, 1 = All Day Silent, 2 = Scheduled Silent, 3 = Always Alert (Override Mode/Global DND)
     // (1-on-1 Direct Chats)

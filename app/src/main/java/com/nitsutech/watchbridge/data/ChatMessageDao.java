@@ -61,4 +61,7 @@ public interface ChatMessageDao {
 
     @Query("SELECT * FROM chat_messages WHERE timestamp >= :sinceMs ORDER BY timestamp DESC")
     List<ChatMessageEntity> getMessagesSinceSync(long sinceMs);
+
+    @Query("DELETE FROM chat_messages WHERE isDismissed = 1 AND isDeletedBySender = 0 AND timestamp < :cutoffMs")
+    int deleteExpiredDismissedSync(long cutoffMs);
 }

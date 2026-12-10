@@ -19,7 +19,9 @@ import android.os.Environment;
 import android.os.PowerManager;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
+import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.ArrayAdapter;
@@ -102,6 +104,12 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvActiveAlertsCount;
     private TextView tvSessionBriefing;
     private ChipGroup cgRepeatDuration;
+    private Chip chipRepeatCustom;
+    private LinearLayout llRepeatCustomRow;
+    private EditText etRepeatCustomMinutes;
+    private Button btnRepeatCustomApply;
+    private TextView tvModeTimerPreview;
+    private boolean isUpdatingDurationChips = false;
     private TextView tvDndHubStatus;
     private LinearLayout llActiveDndList;
     private Button btnHubResumeAllDnd;
@@ -117,6 +125,9 @@ public class MainActivity extends AppCompatActivity {
 
     // Tab 4: Vault, History & Settings
     private VaultHistoryAdapter vaultAdapter;
+    private EditText etVaultSearch;
+    private String vaultSearchQuery = "";
+    private List<ChatMessageEntity> vaultRawList = new ArrayList<>();
     private ChipGroup cgVaultFilter;
     private int currentVaultFilter = 0; // 0 = All, 1 = Deleted Vault, 2 = Coalesced
     private SwitchMaterial swRepeatAllModes;
@@ -124,6 +135,7 @@ public class MainActivity extends AppCompatActivity {
     private SwitchMaterial swPhoneInUseSuppression;
     private SwitchMaterial swSavePhoneInUseVault;
     private SwitchMaterial swRespectSourceMuted;
+    private SwitchMaterial swRespectSystemDnd;
     private SwitchMaterial swWorkMuteGroups;
     private SwitchMaterial swSyncPhoneDismiss;
     private SwitchMaterial swAutoTtsRepeat;
@@ -135,6 +147,7 @@ public class MainActivity extends AppCompatActivity {
     private Spinner spEscalationAttempt;
     private Spinner spSnoozeMinutes;
     private Spinner spWatchTtsLang;
+    private Spinner spVaultRetention;
 
     private final ActivityResultLauncher<String> notifPermLauncher =
             registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> refreshUi());
@@ -168,6 +181,7 @@ public class MainActivity extends AppCompatActivity {
 
         prefs = new PrefsManager(this);
         db = AppDatabase.getInstance(this);
+        prefs.pruneExpiredHistoryIfNeeded(this);
 
         bindViews();
         setupNavigationAndBackStack();
@@ -234,6 +248,11 @@ public class MainActivity extends AppCompatActivity {
         tvActiveAlertsCount = findViewById(R.id.tv_active_alerts_count);
         tvSessionBriefing = findViewById(R.id.tv_session_briefing);
         cgRepeatDuration = findViewById(R.id.cg_repeat_duration);
+        chipRepeatCustom = findViewById(R.id.chip_repeat_custom);
+        llRepeatCustomRow = findViewById(R.id.ll_repeat_custom_row);
+        etRepeatCustomMinutes = findViewById(R.id.et_repeat_custom_minutes);
+        btnRepeatCustomApply = findViewById(R.id.btn_repeat_custom_apply);
+        tvModeTimerPreview = findViewById(R.id.tv_mode_timer_preview);
         tvDndHubStatus = findViewById(R.id.tv_dnd_hub_status);
         llActiveDndList = findViewById(R.id.ll_active_dnd_list);
         btnHubResumeAllDnd = findViewById(R.id.btn_hub_resume_all_dnd);
@@ -243,11 +262,13 @@ public class MainActivity extends AppCompatActivity {
         etWaReplies = findViewById(R.id.et_wa_replies);
 
         cgVaultFilter = findViewById(R.id.cg_vault_filter);
+        etVaultSearch = findViewById(R.id.et_vault_search);
         swRepeatAllModes = findViewById(R.id.sw_repeat_all_modes);
         swProgressiveEscalation = findViewById(R.id.sw_progressive_escalation);
         swPhoneInUseSuppression = findViewById(R.id.sw_phone_in_use_suppression);
         swSavePhoneInUseVault = findViewById(R.id.sw_save_phone_in_use_vault);
         swRespectSourceMuted = findViewById(R.id.sw_respect_source_muted);
+        swRespectSystemDnd = findViewById(R.id.sw_respect_system_dnd);
         swWorkMuteGroups = findViewById(R.id.sw_work_mute_groups);
         swSyncPhoneDismiss = findViewById(R.id.sw_sync_phone_dismiss);
         swAutoTtsRepeat = findViewById(R.id.sw_auto_tts_repeat);
@@ -259,6 +280,7 @@ public class MainActivity extends AppCompatActivity {
         spEscalationAttempt = findViewById(R.id.sp_escalation_attempt);
         spSnoozeMinutes = findViewById(R.id.sp_snooze_minutes);
         spWatchTtsLang = findViewById(R.id.sp_watch_tts_lang);
+        spVaultRetention = findViewById(R.id.sp_vault_retention);
     }
 
     private void setupNavigationAndBackStack() {
@@ -270,6 +292,10 @@ public class MainActivity extends AppCompatActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
+                if (currentTabId == R.id.nav_vault && !vaultSearchQuery.isEmpty()) {
+                    etVaultSearch.setText("");
+                    return;
+                }
                 if (currentTabId == R.id.nav_vault && currentVaultFilter != 0) {
                     currentVaultFilter = 0;
                     cgVaultFilter.check(R.id.chip_vault_all);
@@ -316,9 +342,9 @@ public class MainActivity extends AppCompatActivity {
         });
 
         findViewById(R.id.btn_profile_normal).setOnClickListener(v -> ProfileController.setProfile(this, PrefsManager.PROFILE_NORMAL, 0));
-        findViewById(R.id.btn_profile_repeat).setOnClickListener(v -> ProfileController.setProfile(this, PrefsManager.PROFILE_REPEAT, prefs.getDefaultRepeatDurationMin()));
-        findViewById(R.id.btn_profile_work).setOnClickListener(v -> ProfileController.setProfile(this, PrefsManager.PROFILE_WORK, 0));
-        findViewById(R.id.btn_profile_after_hours).setOnClickListener(v -> ProfileController.setProfile(this, PrefsManager.PROFILE_AFTER_HOURS, 0));
+        findViewById(R.id.btn_profile_repeat).setOnClickListener(v -> ProfileController.setProfile(this, PrefsManager.PROFILE_REPEAT, -1));
+        findViewById(R.id.btn_profile_work).setOnClickListener(v -> ProfileController.setProfile(this, PrefsManager.PROFILE_WORK, -1));
+        findViewById(R.id.btn_profile_after_hours).setOnClickListener(v -> ProfileController.setProfile(this, PrefsManager.PROFILE_AFTER_HOURS, -1));
 
         findViewById(R.id.btn_hub_quick_dnd).setOnClickListener(v -> showStartDndDialog(
                 PrefsManager.DND_TARGET_GLOBAL, "", getString(R.string.dnd_target_global_label), "*", PrefsManager.DND_SCOPE_BOTH
@@ -331,18 +357,65 @@ public class MainActivity extends AppCompatActivity {
         findViewById(R.id.btn_hub_mode_dnd_matrix).setOnClickListener(v -> showModeDndMatrixDialog());
 
         cgRepeatDuration.setOnCheckedStateChangeListener((group, checkedIds) -> {
-            if (checkedIds.isEmpty()) return;
+            if (isUpdatingDurationChips || checkedIds.isEmpty()) return;
             int id = checkedIds.get(0);
+            if (id == R.id.chip_repeat_custom) {
+                llRepeatCustomRow.setVisibility(View.VISIBLE);
+                int curDur = prefs.getDefaultRepeatDurationMin();
+                if (curDur > 0 && TextUtils.isEmpty(etRepeatCustomMinutes.getText())) {
+                    etRepeatCustomMinutes.setText(String.valueOf(curDur));
+                }
+                updateCustomModeTimerButtonPreview();
+                etRepeatCustomMinutes.requestFocus();
+                return;
+            }
+            llRepeatCustomRow.setVisibility(View.GONE);
             int mins = 45;
             if (id == R.id.chip_repeat_manual) mins = 0;
+            else if (id == R.id.chip_repeat_15) mins = 15;
+            else if (id == R.id.chip_repeat_25) mins = 25;
             else if (id == R.id.chip_repeat_30) mins = 30;
             else if (id == R.id.chip_repeat_45) mins = 45;
             else if (id == R.id.chip_repeat_60) mins = 60;
-            else if (id == R.id.chip_repeat_90) mins = 90;
-            prefs.setDefaultRepeatDurationMin(mins);
-            if (prefs.isRepeatMode()) {
-                ProfileController.setProfile(this, PrefsManager.PROFILE_REPEAT, mins);
+            chipRepeatCustom.setText(R.string.repeat_dur_custom);
+            ProfileController.setModeTimerDuration(this, mins);
+            showModeTimerSetToast(mins);
+        });
+
+        chipRepeatCustom.setOnClickListener(v -> {
+            llRepeatCustomRow.setVisibility(View.VISIBLE);
+            int curDur = prefs.getDefaultRepeatDurationMin();
+            if (curDur > 0 && TextUtils.isEmpty(etRepeatCustomMinutes.getText())) {
+                etRepeatCustomMinutes.setText(String.valueOf(curDur));
             }
+            updateCustomModeTimerButtonPreview();
+            etRepeatCustomMinutes.requestFocus();
+        });
+
+        etRepeatCustomMinutes.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                if (llRepeatCustomRow.getVisibility() == View.VISIBLE) {
+                    updateCustomModeTimerButtonPreview();
+                }
+            }
+        });
+
+        btnRepeatCustomApply.setOnClickListener(v -> {
+            int mins = parseNonNegInt(etRepeatCustomMinutes.getText().toString(), 0);
+            if (mins <= 0) {
+                Toast.makeText(this, R.string.toast_dnd_need_minutes, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            llRepeatCustomRow.setVisibility(View.GONE);
+            ProfileController.setModeTimerDuration(this, mins);
+            showModeTimerSetToast(mins);
         });
 
         findViewById(R.id.btn_grant_listener).setOnClickListener(v ->
@@ -580,6 +653,20 @@ public class MainActivity extends AppCompatActivity {
             loadVaultHistoryAsync();
         });
 
+        etVaultSearch.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                vaultSearchQuery = s != null ? s.toString().trim().toLowerCase(Locale.ROOT) : "";
+                applyVaultFilterAndSubmit();
+            }
+        });
+
         findViewById(R.id.btn_clear_vault).setOnClickListener(v -> {
             if (currentVaultFilter == 1) {
                 ProfileController.clearDeletedVault(this);
@@ -606,6 +693,14 @@ public class MainActivity extends AppCompatActivity {
 
         swRespectSourceMuted.setChecked(prefs.isRespectSourceMutedEnabled());
         swRespectSourceMuted.setOnCheckedChangeListener((b, c) -> prefs.setRespectSourceMutedEnabled(c));
+
+        swRespectSystemDnd.setChecked(prefs.isRespectSystemDndEnabled());
+        swRespectSystemDnd.setOnCheckedChangeListener((b, c) -> {
+            prefs.setRespectSystemDndEnabled(c);
+            if (c) {
+                PersistentRepeatForegroundService.stopSessionsSilencedByDnd(this);
+            }
+        });
 
         swWorkMuteGroups.setChecked(prefs.isWorkMuteGroupsEnabled());
         swWorkMuteGroups.setOnCheckedChangeListener((b, c) -> prefs.setWorkMuteGroupsEnabled(c));
@@ -747,6 +842,38 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
+        final int[] retentionValues = new int[]{7, 14, 30, 0};
+        String[] retentionOpts = new String[]{
+                getString(R.string.retention_7d),
+                getString(R.string.retention_14d),
+                getString(R.string.retention_30d),
+                getString(R.string.retention_never)
+        };
+        bindSpinner(spVaultRetention, retentionOpts);
+        int curRetention = prefs.getVaultRetentionDays();
+        int retIdx = 1; // default 14d
+        for (int i = 0; i < retentionValues.length; i++) {
+            if (retentionValues[i] == curRetention) {
+                retIdx = i;
+                break;
+            }
+        }
+        spVaultRetention.setSelection(retIdx);
+        spVaultRetention.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(android.widget.AdapterView<?> parent, View view, int pos, long id) {
+                int nextDays = retentionValues[pos];
+                if (nextDays != prefs.getVaultRetentionDays()) {
+                    prefs.setVaultRetentionDays(nextDays);
+                    prefs.pruneExpiredHistoryIfNeeded(MainActivity.this);
+                }
+            }
+
+            @Override
+            public void onNothingSelected(android.widget.AdapterView<?> parent) {
+            }
+        });
+
         findViewById(R.id.btn_export_rules_json).setOnClickListener(v -> showExportJsonDialog());
         findViewById(R.id.btn_import_rules_json).setOnClickListener(v -> showImportJsonDialog());
     }
@@ -761,22 +888,26 @@ public class MainActivity extends AppCompatActivity {
 
     private void updateHomeDashboard() {
         int profile = prefs.getActiveProfile();
+        long end = prefs.getRepeatEndTimeMs();
+        long now = System.currentTimeMillis();
+        long remMin = end > now ? Math.max(1L, (end - now + 59_999L) / 60_000L) : 0L;
+        String endHm = remMin > 0L ? ProfileController.formatTriggerTimeHm(end) : "";
         String profileText;
         switch (profile) {
             case PrefsManager.PROFILE_REPEAT:
-                long end = prefs.getRepeatEndTimeMs();
-                if (end > System.currentTimeMillis()) {
-                    long rem = Math.max(1L, (end - System.currentTimeMillis()) / 60_000L);
-                    profileText = getString(R.string.status_repeat_timed, rem);
-                } else {
-                    profileText = getString(R.string.status_repeat_manual);
-                }
+                profileText = remMin > 0L
+                        ? getString(R.string.status_repeat_timed, remMin, endHm)
+                        : getString(R.string.status_repeat_manual);
                 break;
             case PrefsManager.PROFILE_WORK:
-                profileText = getString(R.string.profile_work_badge);
+                profileText = remMin > 0L
+                        ? getString(R.string.status_mode_timed_fmt, getString(R.string.profile_work_badge), remMin, endHm)
+                        : getString(R.string.profile_work_badge);
                 break;
             case PrefsManager.PROFILE_AFTER_HOURS:
-                profileText = getString(R.string.profile_after_hours_badge);
+                profileText = remMin > 0L
+                        ? getString(R.string.status_mode_timed_fmt, getString(R.string.profile_after_hours_badge), remMin, endHm)
+                        : getString(R.string.profile_after_hours_badge);
                 break;
             default:
                 profileText = getString(R.string.profile_normal_badge);
@@ -785,11 +916,31 @@ public class MainActivity extends AppCompatActivity {
         tvActiveProfileStatus.setText(profileText);
 
         int dur = prefs.getDefaultRepeatDurationMin();
-        if (dur == 0) cgRepeatDuration.check(R.id.chip_repeat_manual);
-        else if (dur == 30) cgRepeatDuration.check(R.id.chip_repeat_30);
-        else if (dur == 60) cgRepeatDuration.check(R.id.chip_repeat_60);
-        else if (dur == 90) cgRepeatDuration.check(R.id.chip_repeat_90);
-        else cgRepeatDuration.check(R.id.chip_repeat_45);
+        updateModeTimerPreview(profile, end, dur, now);
+        isUpdatingDurationChips = true;
+        if (dur == 0) {
+            chipRepeatCustom.setText(R.string.repeat_dur_custom);
+            cgRepeatDuration.check(R.id.chip_repeat_manual);
+        } else if (dur == 15) {
+            chipRepeatCustom.setText(R.string.repeat_dur_custom);
+            cgRepeatDuration.check(R.id.chip_repeat_15);
+        } else if (dur == 25) {
+            chipRepeatCustom.setText(R.string.repeat_dur_custom);
+            cgRepeatDuration.check(R.id.chip_repeat_25);
+        } else if (dur == 30) {
+            chipRepeatCustom.setText(R.string.repeat_dur_custom);
+            cgRepeatDuration.check(R.id.chip_repeat_30);
+        } else if (dur == 45) {
+            chipRepeatCustom.setText(R.string.repeat_dur_custom);
+            cgRepeatDuration.check(R.id.chip_repeat_45);
+        } else if (dur == 60) {
+            chipRepeatCustom.setText(R.string.repeat_dur_custom);
+            cgRepeatDuration.check(R.id.chip_repeat_60);
+        } else {
+            chipRepeatCustom.setText(getString(R.string.repeat_dur_custom_fmt, dur));
+            cgRepeatDuration.check(R.id.chip_repeat_custom);
+        }
+        isUpdatingDurationChips = false;
 
         tvActiveAlertsCount.setText(getString(R.string.active_alerts_fmt, PersistentRepeatForegroundService.getActiveSessionCount()));
 
@@ -835,6 +986,48 @@ public class MainActivity extends AppCompatActivity {
                 voiceOk ? getString(R.string.perm_ok) : getString(R.string.perm_optional)));
     }
 
+    private void showModeTimerSetToast(int mins) {
+        if (mins <= 0) {
+            Toast.makeText(this, R.string.toast_mode_timer_manual, Toast.LENGTH_SHORT).show();
+        } else {
+            String hm = ProfileController.formatTriggerTimeHm(
+                    ProfileController.computeEndTimeForMinutes(mins, System.currentTimeMillis()));
+            Toast.makeText(this, getString(R.string.toast_mode_timer_set_fmt, mins, hm), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void updateModeTimerPreview(int profile, long endMs, int defaultMin, long nowMs) {
+        if (tvModeTimerPreview == null) return;
+        if (profile != PrefsManager.PROFILE_NORMAL && endMs > nowMs) {
+            long remMin = Math.max(1L, (endMs - nowMs + 59_999L) / 60_000L);
+            String hm = ProfileController.formatTriggerTimeHm(endMs);
+            tvModeTimerPreview.setText(getString(R.string.mode_timer_active_preview_fmt, hm, remMin));
+        } else if (defaultMin > 0) {
+            String hm = ProfileController.formatTriggerTimeHm(
+                    ProfileController.computeEndTimeForMinutes(defaultMin, nowMs));
+            tvModeTimerPreview.setText(getString(R.string.mode_timer_default_preview_fmt, defaultMin, hm));
+        } else {
+            tvModeTimerPreview.setText(R.string.mode_timer_manual_preview);
+        }
+    }
+
+    private void updateCustomModeTimerButtonPreview() {
+        int mins = parseNonNegInt(etRepeatCustomMinutes.getText().toString(), 0);
+        long nowMs = System.currentTimeMillis();
+        if (mins > 0) {
+            String hm = ProfileController.formatTriggerTimeHm(
+                    ProfileController.computeEndTimeForMinutes(mins, nowMs));
+            btnRepeatCustomApply.setText(getString(R.string.btn_apply_at_fmt, hm));
+            if (tvModeTimerPreview != null) {
+                tvModeTimerPreview.setText(getString(R.string.mode_timer_default_preview_fmt, mins, hm));
+            }
+        } else {
+            btnRepeatCustomApply.setText(R.string.btn_apply);
+            updateModeTimerPreview(
+                    prefs.getActiveProfile(), prefs.getRepeatEndTimeMs(), prefs.getDefaultRepeatDurationMin(), nowMs);
+        }
+    }
+
     private void checkConnectedWatch() {
         WearDataLayerManager.checkConnectedWatchAsync(this, (name, count) -> runOnUiThread(() -> {
             if (count > 0) {
@@ -875,8 +1068,33 @@ public class MainActivity extends AppCompatActivity {
             else if (currentVaultFilter == 2) list = db.chatMessageDao().getCoalescedSync();
             else if (currentVaultFilter == 3) list = db.chatMessageDao().getAfterHoursSync();
             else list = db.chatMessageDao().getRecentAllSync();
-            runOnUiThread(() -> vaultAdapter.submitList(list));
+            runOnUiThread(() -> {
+                vaultRawList = list != null ? list : new ArrayList<>();
+                applyVaultFilterAndSubmit();
+            });
         });
+    }
+
+    private void applyVaultFilterAndSubmit() {
+        if (vaultSearchQuery.isEmpty()) {
+            vaultAdapter.submitList(vaultRawList);
+            return;
+        }
+        List<ChatMessageEntity> filtered = new ArrayList<>();
+        for (ChatMessageEntity m : vaultRawList) {
+            if (m == null) continue;
+            if (containsIgnoreCase(m.senderName, vaultSearchQuery)
+                    || containsIgnoreCase(m.conversationTitle, vaultSearchQuery)
+                    || containsIgnoreCase(m.appLabel, vaultSearchQuery)
+                    || containsIgnoreCase(m.messageText, vaultSearchQuery)) {
+                filtered.add(m);
+            }
+        }
+        vaultAdapter.submitList(filtered);
+    }
+
+    private static boolean containsIgnoreCase(String text, String lowerQuery) {
+        return text != null && text.toLowerCase(Locale.ROOT).contains(lowerQuery);
     }
 
     private Context dialogContext() {
@@ -943,15 +1161,32 @@ public class MainActivity extends AppCompatActivity {
         String daysStr = getString(prefs.isAfterHoursWeekdaysOnly()
                 ? R.string.after_hours_days_weekdays
                 : R.string.after_hours_days_daily);
-        int appCount = 0;
+        int silentCount = 0;
+        int vaultCount = 0;
         for (PrefsManager.AfterHoursAppRule r : prefs.getAfterHoursAppRules().values()) {
-            if (r != null && (r.directMuted || r.groupMuted)) {
-                appCount++;
-            }
+            if (r == null) continue;
+            int d = r.getEffectiveBehavior(false);
+            int g = r.getEffectiveBehavior(true);
+            if (d == PrefsManager.AH_BEHAVIOR_DND_SILENT) silentCount++;
+            else if (d == PrefsManager.AH_BEHAVIOR_HIDE_VAULT) vaultCount++;
+            if (g == PrefsManager.AH_BEHAVIOR_DND_SILENT) silentCount++;
+            else if (g == PrefsManager.AH_BEHAVIOR_HIDE_VAULT) vaultCount++;
+        }
+        String modeSummary;
+        if (silentCount == 0 && vaultCount == 0) {
+            modeSummary = getString(prefs.isAfterHoursDeliverSilentDefault()
+                    ? R.string.ah_summary_all_silent
+                    : R.string.ah_summary_all_vault);
+        } else if (vaultCount == 0) {
+            modeSummary = getString(R.string.ah_summary_all_silent);
+        } else if (silentCount == 0) {
+            modeSummary = getString(R.string.ah_summary_all_vault);
+        } else {
+            modeSummary = getString(R.string.ah_summary_mixed_fmt, silentCount, vaultCount);
         }
         swAutoAfterHours.setText(getString(
                 R.string.setting_auto_after_hours_fmt,
-                daysStr, startStr, endStr, appCount
+                daysStr, startStr, endStr, modeSummary
         ));
     }
 
@@ -968,6 +1203,7 @@ public class MainActivity extends AppCompatActivity {
         Button btnStart = v.findViewById(R.id.btn_ah_start_time);
         Button btnEnd = v.findViewById(R.id.btn_ah_end_time);
         CheckBox cbWeekdays = v.findViewById(R.id.cb_ah_weekdays_only);
+        CheckBox cbGlobalSilent = v.findViewById(R.id.cb_ah_global_deliver_silent);
         LinearLayout llApps = v.findViewById(R.id.ll_ah_apps_list);
 
         final int[] startHm = new int[]{prefs.getAfterHoursStartHour(), prefs.getAfterHoursStartMin()};
@@ -993,11 +1229,13 @@ public class MainActivity extends AppCompatActivity {
         }));
 
         cbWeekdays.setChecked(prefs.isAfterHoursWeekdaysOnly());
+        cbGlobalSilent.setChecked(prefs.isAfterHoursDeliverSilentDefault());
 
         Map<String, PrefsManager.AfterHoursAppRule> draftRules = prefs.getAfterHoursAppRules();
+        List<Runnable> rowSyncCallbacks = new ArrayList<>();
         for (AppRuleEntity app : apps) {
             PrefsManager.AfterHoursAppRule rule = draftRules.computeIfAbsent(
-                    app.packageName, k -> new PrefsManager.AfterHoursAppRule());
+                    app.packageName, k -> prefs.buildDefaultAfterHoursRule());
 
             LinearLayout card = new LinearLayout(dialogContext());
             card.setOrientation(LinearLayout.VERTICAL);
@@ -1016,10 +1254,28 @@ public class MainActivity extends AppCompatActivity {
             tvTitle.setTypeface(null, android.graphics.Typeface.BOLD);
             card.addView(tvTitle);
 
-            card.addView(buildAfterHoursTypeRow(app.appName, false, rule));
-            card.addView(buildAfterHoursTypeRow(app.appName, true, rule));
+            card.addView(buildAfterHoursTypeRow(app.appName, false, rule, cbGlobalSilent, rowSyncCallbacks));
+            card.addView(buildAfterHoursTypeRow(app.appName, true, rule, cbGlobalSilent, rowSyncCallbacks));
             llApps.addView(card);
         }
+
+        cbGlobalSilent.setOnClickListener(view -> {
+            int nextBehavior = cbGlobalSilent.isChecked()
+                    ? PrefsManager.AH_BEHAVIOR_DND_SILENT
+                    : PrefsManager.AH_BEHAVIOR_HIDE_VAULT;
+            for (PrefsManager.AfterHoursAppRule rule : draftRules.values()) {
+                if (rule == null) continue;
+                if (rule.getEffectiveBehavior(false) != PrefsManager.AH_BEHAVIOR_NORMAL) {
+                    rule.setEffectiveBehavior(false, nextBehavior);
+                }
+                if (rule.getEffectiveBehavior(true) != PrefsManager.AH_BEHAVIOR_NORMAL) {
+                    rule.setEffectiveBehavior(true, nextBehavior);
+                }
+            }
+            for (Runnable cb : rowSyncCallbacks) {
+                cb.run();
+            }
+        });
 
         newAlertDialogBuilder()
                 .setTitle(R.string.dlg_after_hours_title)
@@ -1028,9 +1284,11 @@ public class MainActivity extends AppCompatActivity {
                     prefs.setAfterHoursStart(startHm[0], startHm[1]);
                     prefs.setAfterHoursEnd(endHm[0], endHm[1]);
                     prefs.setAfterHoursWeekdaysOnly(cbWeekdays.isChecked());
+                    prefs.setAfterHoursDeliverSilentDefault(cbGlobalSilent.isChecked());
                     prefs.setAfterHoursAppRules(draftRules);
 
                     ScheduleAndTimerReceiver.evaluateNowAndReschedule(this, prefs);
+                    PersistentRepeatForegroundService.stopSessionsSilencedByDnd(this);
                     WearDataLayerManager.syncStateAsync(this);
                     refreshUi();
                     Toast.makeText(this, R.string.toast_saved, Toast.LENGTH_SHORT).show();
@@ -1042,28 +1300,33 @@ public class MainActivity extends AppCompatActivity {
     private LinearLayout buildAfterHoursTypeRow(
             String appName,
             boolean isGroup,
-            PrefsManager.AfterHoursAppRule rule
+            PrefsManager.AfterHoursAppRule rule,
+            CheckBox cbGlobalSilent,
+            List<Runnable> rowSyncCallbacks
     ) {
+        float d = getResources().getDisplayMetrics().density;
+        LinearLayout container = new LinearLayout(dialogContext());
+        container.setOrientation(LinearLayout.VERTICAL);
+        int topPad = Math.round(6 * d);
+        container.setPadding(0, topPad, 0, Math.round(2 * d));
+
         LinearLayout row = new LinearLayout(dialogContext());
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        int topPad = Math.round(4 * getResources().getDisplayMetrics().density);
-        row.setPadding(0, topPad, 0, topPad);
 
         TextView tvType = new TextView(dialogContext());
         tvType.setText(isGroup ? R.string.ah_type_group : R.string.ah_type_direct);
         tvType.setTextColor(getColor(R.color.text_primary));
         tvType.setTextSize(13f);
-        tvType.setMinWidth(Math.round(54 * getResources().getDisplayMetrics().density));
+        tvType.setTypeface(null, android.graphics.Typeface.BOLD);
+        tvType.setMinWidth(Math.round(52 * d));
 
-        Spinner spBehavior = new Spinner(dialogContext());
-        spBehavior.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        bindSpinner(spBehavior, new String[]{
-                getString(R.string.ah_state_normal),
-                getString(R.string.ah_state_dnd_silent),
-                getString(R.string.ah_state_hide_vault)
+        Spinner spApply = new Spinner(dialogContext());
+        spApply.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        bindSpinner(spApply, new String[]{
+                getString(R.string.ah_apply_after_hours),
+                getString(R.string.ah_apply_normal)
         });
-        spBehavior.setSelection(rule.getEffectiveBehavior(isGroup));
 
         Button btnSched = new com.google.android.material.button.MaterialButton(
                 dialogContext(), null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
@@ -1071,17 +1334,47 @@ public class MainActivity extends AppCompatActivity {
         btnSched.setTextSize(11f);
         btnSched.setTextColor(getColor(R.color.dialog_accent));
 
+        CheckBox cbSilent = new CheckBox(dialogContext());
+        cbSilent.setText(R.string.dlg_ah_deliver_silent_cb);
+        cbSilent.setTextColor(getColor(R.color.text_primary));
+        cbSilent.setTextSize(12f);
+        LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        cbLp.setMarginStart(Math.round(8 * d));
+        cbSilent.setLayoutParams(cbLp);
+
+        final boolean[] isSyncing = new boolean[]{false};
         Runnable refreshRow = () -> {
+            isSyncing[0] = true;
             int behavior = rule.getEffectiveBehavior(isGroup);
+            boolean active = behavior != PrefsManager.AH_BEHAVIOR_NORMAL;
+            spApply.setSelection(active ? 0 : 1);
+            cbSilent.setChecked(active
+                    ? (behavior == PrefsManager.AH_BEHAVIOR_DND_SILENT)
+                    : cbGlobalSilent.isChecked());
+            cbSilent.setEnabled(active);
+            cbSilent.setAlpha(active ? 1.0f : 0.45f);
             btnSched.setText(formatAfterHoursScheduleLabel(rule, isGroup));
-            btnSched.setAlpha(behavior != PrefsManager.AH_BEHAVIOR_NORMAL ? 1.0f : 0.45f);
+            btnSched.setEnabled(active);
+            btnSched.setAlpha(active ? 1.0f : 0.45f);
+            isSyncing[0] = false;
         };
         refreshRow.run();
+        if (rowSyncCallbacks != null) {
+            rowSyncCallbacks.add(refreshRow);
+        }
 
-        spBehavior.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+        spApply.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(android.widget.AdapterView<?> parent, View view, int pos, long id) {
-                rule.setEffectiveBehavior(isGroup, pos);
+                if (isSyncing[0]) return;
+                if (pos == 1) {
+                    rule.setEffectiveBehavior(isGroup, PrefsManager.AH_BEHAVIOR_NORMAL);
+                } else {
+                    rule.setEffectiveBehavior(isGroup, cbSilent.isChecked()
+                            ? PrefsManager.AH_BEHAVIOR_DND_SILENT
+                            : PrefsManager.AH_BEHAVIOR_HIDE_VAULT);
+                }
                 refreshRow.run();
             }
 
@@ -1089,15 +1382,26 @@ public class MainActivity extends AppCompatActivity {
             public void onNothingSelected(android.widget.AdapterView<?> parent) {
             }
         });
-        btnSched.setOnClickListener(view -> showAfterHoursSchedulePicker(appName, isGroup, rule, false, () -> {
-            spBehavior.setSelection(rule.getEffectiveBehavior(isGroup));
-            refreshRow.run();
-        }));
+
+        cbSilent.setOnClickListener(view -> {
+            if (isSyncing[0]) return;
+            if (rule.getEffectiveBehavior(isGroup) != PrefsManager.AH_BEHAVIOR_NORMAL) {
+                rule.setEffectiveBehavior(isGroup, cbSilent.isChecked()
+                        ? PrefsManager.AH_BEHAVIOR_DND_SILENT
+                        : PrefsManager.AH_BEHAVIOR_HIDE_VAULT);
+                refreshRow.run();
+            }
+        });
+
+        btnSched.setOnClickListener(view -> showAfterHoursSchedulePicker(
+                appName, isGroup, rule, false, refreshRow));
 
         row.addView(tvType);
-        row.addView(spBehavior);
+        row.addView(spApply);
         row.addView(btnSched);
-        return row;
+        container.addView(row);
+        container.addView(cbSilent);
+        return container;
     }
 
     private String formatAfterHoursScheduleLabel(PrefsManager.AfterHoursAppRule rule, boolean isGroup) {
@@ -1112,6 +1416,14 @@ public class MainActivity extends AppCompatActivity {
         return String.format(Locale.US, "%02d:%02d–%02d:%02d", sH, sM, eH, eM);
     }
 
+    private String formatAfterHoursButtonDetail(PrefsManager.AfterHoursAppRule rule, boolean isGroup) {
+        int behavior = rule.getEffectiveBehavior(isGroup);
+        String modeTag = getString(behavior == PrefsManager.AH_BEHAVIOR_DND_SILENT
+                ? R.string.ah_mode_short_silent
+                : R.string.ah_mode_short_vault);
+        return modeTag + " • " + formatAfterHoursScheduleLabel(rule, isGroup);
+    }
+
     private void showAfterHoursSchedulePicker(
             String appName,
             boolean isGroup,
@@ -1124,16 +1436,44 @@ public class MainActivity extends AppCompatActivity {
         int pad = Math.round(16 * getResources().getDisplayMetrics().density);
         container.setPadding(pad, pad, pad, pad);
 
-        Spinner spAhBehavior = null;
+        Spinner spAhApply = null;
+        CheckBox cbAhSilent = null;
         if (showMuteToggle) {
-            spAhBehavior = new Spinner(dialogContext());
-            bindSpinner(spAhBehavior, new String[]{
-                    getString(R.string.ah_state_normal),
-                    getString(R.string.ah_state_dnd_silent),
-                    getString(R.string.ah_state_hide_vault)
+            spAhApply = new Spinner(dialogContext());
+            bindSpinner(spAhApply, new String[]{
+                    getString(R.string.ah_apply_after_hours),
+                    getString(R.string.ah_apply_normal)
             });
-            spAhBehavior.setSelection(rule.getEffectiveBehavior(isGroup));
-            container.addView(spAhBehavior);
+            cbAhSilent = new CheckBox(dialogContext());
+            cbAhSilent.setText(R.string.dlg_ah_deliver_silent_cb);
+            cbAhSilent.setTextColor(getColor(R.color.text_primary));
+            cbAhSilent.setTextSize(13f);
+
+            int curBehavior = rule.getEffectiveBehavior(isGroup);
+            boolean active = curBehavior != PrefsManager.AH_BEHAVIOR_NORMAL;
+            spAhApply.setSelection(active ? 0 : 1);
+            cbAhSilent.setChecked(active
+                    ? (curBehavior == PrefsManager.AH_BEHAVIOR_DND_SILENT)
+                    : prefs.isAfterHoursDeliverSilentDefault());
+            cbAhSilent.setEnabled(active);
+            cbAhSilent.setAlpha(active ? 1.0f : 0.45f);
+
+            final CheckBox cbRef = cbAhSilent;
+            spAhApply.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+                @Override
+                public void onItemSelected(android.widget.AdapterView<?> parent, View view, int pos, long id) {
+                    boolean en = pos == 0;
+                    cbRef.setEnabled(en);
+                    cbRef.setAlpha(en ? 1.0f : 0.45f);
+                }
+
+                @Override
+                public void onNothingSelected(android.widget.AdapterView<?> parent) {
+                }
+            });
+
+            container.addView(spAhApply);
+            container.addView(cbAhSilent);
         }
 
         View schedView = LayoutInflater.from(dialogContext()).inflate(R.layout.include_silent_watch_schedule, container, false);
@@ -1212,13 +1552,20 @@ public class MainActivity extends AppCompatActivity {
         container.addView(schedView);
 
         String typeLabel = getString(isGroup ? R.string.ah_type_group : R.string.ah_type_direct);
-        final Spinner spAhBehaviorFinal = spAhBehavior;
+        final Spinner spAhApplyFinal = spAhApply;
+        final CheckBox cbAhSilentFinal = cbAhSilent;
         newAlertDialogBuilder()
                 .setTitle(getString(R.string.ah_sched_picker_title_fmt, appName, typeLabel))
                 .setView(container)
                 .setPositiveButton(R.string.btn_ok, (d, w) -> {
-                    if (spAhBehaviorFinal != null) {
-                        rule.setEffectiveBehavior(isGroup, spAhBehaviorFinal.getSelectedItemPosition());
+                    if (spAhApplyFinal != null && cbAhSilentFinal != null) {
+                        if (spAhApplyFinal.getSelectedItemPosition() == 1) {
+                            rule.setEffectiveBehavior(isGroup, PrefsManager.AH_BEHAVIOR_NORMAL);
+                        } else {
+                            rule.setEffectiveBehavior(isGroup, cbAhSilentFinal.isChecked()
+                                    ? PrefsManager.AH_BEHAVIOR_DND_SILENT
+                                    : PrefsManager.AH_BEHAVIOR_HIDE_VAULT);
+                        }
                     }
                     boolean custom = spMode.getSelectedItemPosition() == 1;
                     int mask = 0;
@@ -1375,6 +1722,8 @@ public class MainActivity extends AppCompatActivity {
 
         Spinner spSoundMode = v.findViewById(R.id.sp_dlg_phone_sound);
         Spinner spHaptic = v.findViewById(R.id.sp_dlg_haptic_pattern);
+        View llCustomHaptic = v.findViewById(R.id.ll_dlg_custom_haptic);
+        EditText etCustomHaptic = v.findViewById(R.id.et_dlg_custom_haptic);
         SwitchMaterial swAppSilentVips = v.findViewById(R.id.sw_dlg_app_silent_allow_vips);
         SwitchMaterial swAppSilentUrgent = v.findViewById(R.id.sw_dlg_app_silent_allow_urgent);
         EditText etAppSilentAllowed = v.findViewById(R.id.et_dlg_app_silent_allowed_senders);
@@ -1420,9 +1769,39 @@ public class MainActivity extends AppCompatActivity {
                 getString(R.string.haptic_teams_double),
                 getString(R.string.haptic_wa_long_short),
                 getString(R.string.haptic_group_short),
-                getString(R.string.haptic_urgent_wake)
+                getString(R.string.haptic_urgent_wake),
+                getString(R.string.haptic_custom)
         });
-        spHaptic.setSelection(Math.min(3, Math.max(0, rule.hapticPattern)));
+        int initHaptic = Math.min(4, Math.max(0, rule.hapticPattern));
+        spHaptic.setSelection(initHaptic);
+        etCustomHaptic.setText(rule.customHapticPattern != null ? rule.customHapticPattern : "");
+        llCustomHaptic.setVisibility(initHaptic == 4 ? View.VISIBLE : View.GONE);
+        spHaptic.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(android.widget.AdapterView<?> parent, View view, int pos, long id) {
+                llCustomHaptic.setVisibility(pos == 4 ? View.VISIBLE : View.GONE);
+            }
+
+            @Override
+            public void onNothingSelected(android.widget.AdapterView<?> parent) {
+            }
+        });
+
+        v.findViewById(R.id.btn_haptic_add_short).setOnClickListener(view -> appendCustomHapticStep(etCustomHaptic, 140, false));
+        v.findViewById(R.id.btn_haptic_add_long).setOnClickListener(view -> appendCustomHapticStep(etCustomHaptic, 360, false));
+        v.findViewById(R.id.btn_haptic_add_pause).setOnClickListener(view -> appendCustomHapticStep(etCustomHaptic, 200, true));
+        v.findViewById(R.id.btn_haptic_clear).setOnClickListener(view -> etCustomHaptic.setText(""));
+        v.findViewById(R.id.btn_dlg_test_haptic).setOnClickListener(view -> {
+            int pat = spHaptic.getSelectedItemPosition();
+            String custom = etCustomHaptic.getText().toString().trim();
+            WearDataLayerManager.sendHapticTestAsync(this, pat, custom, sent -> runOnUiThread(() ->
+                    Toast.makeText(
+                            this,
+                            sent ? R.string.toast_haptic_test_sent : R.string.toast_haptic_test_no_watch,
+                            Toast.LENGTH_SHORT
+                    ).show()));
+        });
+
         swAppSilentVips.setChecked(rule.silentAllowVips);
         swAppSilentUrgent.setChecked(rule.silentAllowUrgent);
         etAppSilentAllowed.setText(rule.silentAllowedSenders != null ? rule.silentAllowedSenders : "");
@@ -1440,6 +1819,7 @@ public class MainActivity extends AppCompatActivity {
 
             target.phoneSoundMode = spSoundMode.getSelectedItemPosition();
             target.hapticPattern = spHaptic.getSelectedItemPosition();
+            target.customHapticPattern = etCustomHaptic.getText().toString().trim();
             target.silentAllowVips = swAppSilentVips.isChecked();
             target.silentAllowUrgent = swAppSilentUrgent.isChecked();
             target.silentAllowedSenders = etAppSilentAllowed.getText().toString().trim();
@@ -1461,15 +1841,48 @@ public class MainActivity extends AppCompatActivity {
         PrefsManager.AfterHoursAppRule ahDraft = prefs.getAfterHoursRuleForPackage(rule.packageName);
         Button btnAhDirect = v.findViewById(R.id.btn_dlg_ah_direct);
         Button btnAhGroup = v.findViewById(R.id.btn_dlg_ah_group);
+        CheckBox cbAhDirectSilent = v.findViewById(R.id.cb_dlg_ah_direct_silent);
+        CheckBox cbAhGroupSilent = v.findViewById(R.id.cb_dlg_ah_group_silent);
         Runnable refreshAhButtons = () -> {
-            btnAhDirect.setText(ahDraft.directMuted
-                    ? getString(R.string.btn_dlg_ah_direct_fmt, formatAfterHoursScheduleLabel(ahDraft, false))
+            int directBehavior = ahDraft.getEffectiveBehavior(false);
+            boolean directActive = directBehavior != PrefsManager.AH_BEHAVIOR_NORMAL;
+            btnAhDirect.setText(directActive
+                    ? getString(R.string.btn_dlg_ah_direct_fmt, formatAfterHoursButtonDetail(ahDraft, false))
                     : getString(R.string.btn_dlg_ah_direct_off));
-            btnAhGroup.setText(ahDraft.groupMuted
-                    ? getString(R.string.btn_dlg_ah_group_fmt, formatAfterHoursScheduleLabel(ahDraft, true))
+            cbAhDirectSilent.setChecked(directActive
+                    ? (directBehavior == PrefsManager.AH_BEHAVIOR_DND_SILENT)
+                    : prefs.isAfterHoursDeliverSilentDefault());
+            cbAhDirectSilent.setEnabled(directActive);
+            cbAhDirectSilent.setAlpha(directActive ? 1.0f : 0.45f);
+
+            int groupBehavior = ahDraft.getEffectiveBehavior(true);
+            boolean groupActive = groupBehavior != PrefsManager.AH_BEHAVIOR_NORMAL;
+            btnAhGroup.setText(groupActive
+                    ? getString(R.string.btn_dlg_ah_group_fmt, formatAfterHoursButtonDetail(ahDraft, true))
                     : getString(R.string.btn_dlg_ah_group_off));
+            cbAhGroupSilent.setChecked(groupActive
+                    ? (groupBehavior == PrefsManager.AH_BEHAVIOR_DND_SILENT)
+                    : prefs.isAfterHoursDeliverSilentDefault());
+            cbAhGroupSilent.setEnabled(groupActive);
+            cbAhGroupSilent.setAlpha(groupActive ? 1.0f : 0.45f);
         };
         refreshAhButtons.run();
+        cbAhDirectSilent.setOnClickListener(view -> {
+            if (ahDraft.getEffectiveBehavior(false) != PrefsManager.AH_BEHAVIOR_NORMAL) {
+                ahDraft.setEffectiveBehavior(false, cbAhDirectSilent.isChecked()
+                        ? PrefsManager.AH_BEHAVIOR_DND_SILENT
+                        : PrefsManager.AH_BEHAVIOR_HIDE_VAULT);
+                refreshAhButtons.run();
+            }
+        });
+        cbAhGroupSilent.setOnClickListener(view -> {
+            if (ahDraft.getEffectiveBehavior(true) != PrefsManager.AH_BEHAVIOR_NORMAL) {
+                ahDraft.setEffectiveBehavior(true, cbAhGroupSilent.isChecked()
+                        ? PrefsManager.AH_BEHAVIOR_DND_SILENT
+                        : PrefsManager.AH_BEHAVIOR_HIDE_VAULT);
+                refreshAhButtons.run();
+            }
+        });
         btnAhDirect.setOnClickListener(view ->
                 showAfterHoursSchedulePicker(rule.appName, false, ahDraft, true, refreshAhButtons));
         btnAhGroup.setOnClickListener(view ->
@@ -1497,6 +1910,7 @@ public class MainActivity extends AppCompatActivity {
                 .setPositiveButton(R.string.btn_save, (d, w) -> {
                     applyDialogFields.accept(rule);
                     prefs.setAfterHoursRuleForPackage(rule.packageName, ahDraft);
+                    PersistentRepeatForegroundService.stopSessionsSilencedByDnd(this);
 
                     db.executor().execute(() -> {
                         db.appRuleDao().upsert(rule);
@@ -1509,6 +1923,40 @@ public class MainActivity extends AppCompatActivity {
                 })
                 .setNegativeButton(R.string.btn_cancel, null)
                 .show();
+    }
+
+    private void appendCustomHapticStep(EditText et, int durationMs, boolean isPause) {
+        String raw = et.getText().toString().trim();
+        List<Integer> vals = new ArrayList<>();
+        if (!raw.isEmpty()) {
+            for (String p : raw.split("[,;\\s]+")) {
+                if (p == null || p.trim().isEmpty()) continue;
+                try {
+                    int ms = Integer.parseInt(p.trim());
+                    if (ms > 0) vals.add(ms);
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        if (isPause) {
+            if (!vals.isEmpty() && vals.size() % 2 == 1) {
+                vals.add(durationMs);
+            } else if (!vals.isEmpty()) {
+                vals.set(vals.size() - 1, durationMs);
+            }
+        } else {
+            if (vals.size() % 2 == 1) {
+                vals.add(160);
+            }
+            vals.add(durationMs);
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < vals.size(); i++) {
+            if (i > 0) sb.append(", ");
+            sb.append(vals.get(i));
+        }
+        et.setText(sb.toString());
+        et.setSelection(et.getText().length());
     }
 
     private void showEditSenderRuleDialog(SenderRuleEntity existing) {
@@ -1691,6 +2139,19 @@ public class MainActivity extends AppCompatActivity {
             exportObj.put("globalDndAllowVips", prefs.isGlobalDndAllowVips());
             exportObj.put("globalDndAllowUrgent", prefs.isGlobalDndAllowUrgent());
             exportObj.put("globalDndAllowedSenders", prefs.getGlobalDndAllowedSenders());
+            exportObj.put("afterHoursAutoEnabled", prefs.isAutoAfterHoursEnabled());
+            exportObj.put("afterHoursStartHour", prefs.getAfterHoursStartHour());
+            exportObj.put("afterHoursStartMin", prefs.getAfterHoursStartMin());
+            exportObj.put("afterHoursEndHour", prefs.getAfterHoursEndHour());
+            exportObj.put("afterHoursEndMin", prefs.getAfterHoursEndMin());
+            exportObj.put("afterHoursWeekdaysOnly", prefs.isAfterHoursWeekdaysOnly());
+            exportObj.put("afterHoursDeliverSilentDefault", prefs.isAfterHoursDeliverSilentDefault());
+            exportObj.put("afterHoursAppRules", prefs.getAfterHoursAppRules());
+            exportObj.put("urgentKeywords", prefs.getUrgentKeywordsRaw());
+            exportObj.put("teamsQuickReplies", prefs.getTeamsQuickRepliesRaw());
+            exportObj.put("whatsAppQuickReplies", prefs.getWhatsAppQuickRepliesRaw());
+            exportObj.put("respectSystemDnd", prefs.isRespectSystemDndEnabled());
+            exportObj.put("vaultRetentionDays", prefs.getVaultRetentionDays());
             Gson gson = new GsonBuilder().setPrettyPrinting().create();
             String json = gson.toJson(exportObj);
             runOnUiThread(() -> newAlertDialogBuilder()
@@ -1785,8 +2246,60 @@ public class MainActivity extends AppCompatActivity {
                                     prefs.setGlobalDndAllowedSenders(allowed);
                                 }
                             }
+                            if (obj.has("afterHoursAutoEnabled")) {
+                                prefs.setAutoAfterHoursEnabled(obj.get("afterHoursAutoEnabled").getAsBoolean());
+                            }
+                            if (obj.has("afterHoursStartHour") && obj.has("afterHoursStartMin")) {
+                                prefs.setAfterHoursStart(
+                                        obj.get("afterHoursStartHour").getAsInt(),
+                                        obj.get("afterHoursStartMin").getAsInt()
+                                );
+                            }
+                            if (obj.has("afterHoursEndHour") && obj.has("afterHoursEndMin")) {
+                                prefs.setAfterHoursEnd(
+                                        obj.get("afterHoursEndHour").getAsInt(),
+                                        obj.get("afterHoursEndMin").getAsInt()
+                                );
+                            }
+                            if (obj.has("afterHoursWeekdaysOnly")) {
+                                prefs.setAfterHoursWeekdaysOnly(obj.get("afterHoursWeekdaysOnly").getAsBoolean());
+                            }
+                            if (obj.has("afterHoursDeliverSilentDefault")) {
+                                prefs.setAfterHoursDeliverSilentDefault(obj.get("afterHoursDeliverSilentDefault").getAsBoolean());
+                            }
+                            if (obj.has("afterHoursAppRules") && obj.get("afterHoursAppRules").isJsonObject()) {
+                                Map<String, PrefsManager.AfterHoursAppRule> importedAh = gson.fromJson(
+                                        obj.get("afterHoursAppRules"),
+                                        new TypeToken<Map<String, PrefsManager.AfterHoursAppRule>>() {}.getType()
+                                );
+                                if (importedAh != null) {
+                                    prefs.setAfterHoursAppRules(importedAh);
+                                }
+                            }
+                            if (obj.has("urgentKeywords")) {
+                                prefs.setUrgentKeywordsRaw(obj.get("urgentKeywords").getAsString());
+                            }
+                            if (obj.has("teamsQuickReplies")) {
+                                prefs.setTeamsQuickRepliesRaw(obj.get("teamsQuickReplies").getAsString());
+                            }
+                            if (obj.has("whatsAppQuickReplies")) {
+                                prefs.setWhatsAppQuickRepliesRaw(obj.get("whatsAppQuickReplies").getAsString());
+                            }
+                            if (obj.has("respectSystemDnd")) {
+                                prefs.setRespectSystemDndEnabled(obj.get("respectSystemDnd").getAsBoolean());
+                            }
+                            if (obj.has("vaultRetentionDays")) {
+                                prefs.setVaultRetentionDays(obj.get("vaultRetentionDays").getAsInt());
+                            }
+                            ScheduleAndTimerReceiver.evaluateNowAndReschedule(this, prefs);
+                            PersistentRepeatForegroundService.stopSessionsSilencedByDnd(this);
                             WearDataLayerManager.syncStateBlocking(this);
                             runOnUiThread(() -> {
+                                swAutoAfterHours.setChecked(prefs.isAutoAfterHoursEnabled());
+                                swRespectSystemDnd.setChecked(prefs.isRespectSystemDndEnabled());
+                                etUrgentKeywords.setText(prefs.getUrgentKeywordsRaw());
+                                etTeamsReplies.setText(prefs.getTeamsQuickRepliesRaw());
+                                etWaReplies.setText(prefs.getWhatsAppQuickRepliesRaw());
                                 refreshUi();
                                 Toast.makeText(this, R.string.toast_saved, Toast.LENGTH_SHORT).show();
                             });
@@ -1942,6 +2455,7 @@ public class MainActivity extends AppCompatActivity {
         ChipGroup cgDur = v.findViewById(R.id.cg_dnd_duration);
         EditText etCustomMin = v.findViewById(R.id.et_dnd_custom_minutes);
         Button btnPickUntil = v.findViewById(R.id.btn_dnd_pick_until_time);
+        TextView tvDndPreview = v.findViewById(R.id.tv_dnd_trigger_preview);
 
         SwitchMaterial swAllowVips = v.findViewById(R.id.sw_dnd_allow_vips);
         SwitchMaterial swAllowUrgent = v.findViewById(R.id.sw_dnd_allow_urgent);
@@ -2050,17 +2564,57 @@ public class MainActivity extends AppCompatActivity {
                 R.string.btn_dnd_pick_until_fmt,
                 String.format(Locale.US, "%02d:%02d", untilHm[0], untilHm[1])
         ));
+        Runnable refreshDndPreview = () -> {
+            long nowMs = System.currentTimeMillis();
+            int checkedChip = cgDur.getCheckedChipId();
+            if (checkedChip == R.id.chip_dnd_indef) {
+                tvDndPreview.setText(R.string.dnd_preview_indefinite);
+                return;
+            }
+            if (checkedChip == R.id.chip_dnd_custom) {
+                int mins = parseNonNegInt(etCustomMin.getText().toString(), 0);
+                if (mins <= 0) {
+                    tvDndPreview.setText(R.string.dnd_preview_enter_minutes);
+                    return;
+                }
+            }
+            long untilMs = resolveDndUntilMs(checkedChip, etCustomMin, untilHm[0], untilHm[1], nowMs);
+            if (untilMs <= 0L) {
+                tvDndPreview.setText(R.string.dnd_preview_indefinite);
+                return;
+            }
+            String hm = ProfileController.formatTriggerTimeHm(untilMs);
+            tvDndPreview.setText(getString(
+                    isSameCalendarDay(nowMs, untilMs) ? R.string.dnd_preview_ends_fmt : R.string.dnd_preview_ends_tomorrow_fmt,
+                    hm));
+        };
         refreshUntilBtn.run();
+        refreshDndPreview.run();
         btnPickUntil.setOnClickListener(view -> showTimePicker(untilHm[0], untilHm[1], (picker, h, m) -> {
             untilHm[0] = h;
             untilHm[1] = m;
             refreshUntilBtn.run();
+            refreshDndPreview.run();
         }));
+
+        etCustomMin.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                refreshDndPreview.run();
+            }
+        });
 
         cgDur.setOnCheckedStateChangeListener((group, checkedIds) -> {
             int checked = checkedIds.isEmpty() ? R.id.chip_dnd_1h : checkedIds.get(0);
             etCustomMin.setVisibility(checked == R.id.chip_dnd_custom ? View.VISIBLE : View.GONE);
             btnPickUntil.setVisibility(checked == R.id.chip_dnd_until ? View.VISIBLE : View.GONE);
+            refreshDndPreview.run();
         });
 
         AlertDialog dlg = newAlertDialogBuilder()
@@ -2096,24 +2650,11 @@ public class MainActivity extends AppCompatActivity {
 
             long nowMs = System.currentTimeMillis();
             int checkedChip = cgDur.getCheckedChipId();
-            long untilMs;
-            if (checkedChip == R.id.chip_dnd_15m) untilMs = nowMs + 15 * 60_000L;
-            else if (checkedChip == R.id.chip_dnd_30m) untilMs = nowMs + 30 * 60_000L;
-            else if (checkedChip == R.id.chip_dnd_1h) untilMs = nowMs + 60 * 60_000L;
-            else if (checkedChip == R.id.chip_dnd_2h) untilMs = nowMs + 120 * 60_000L;
-            else if (checkedChip == R.id.chip_dnd_4h) untilMs = nowMs + 240 * 60_000L;
-            else if (checkedChip == R.id.chip_dnd_custom) {
-                int mins = parseNonNegInt(etCustomMin.getText().toString(), 0);
-                if (mins <= 0) {
-                    Toast.makeText(this, R.string.toast_dnd_need_minutes, Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                untilMs = nowMs + mins * 60_000L;
-            } else if (checkedChip == R.id.chip_dnd_until) {
-                untilMs = DndEngine.computeNextOccurrenceTimeMs(untilHm[0], untilHm[1], nowMs);
-            } else {
-                untilMs = 0L; // Indefinite until resumed
+            if (checkedChip == R.id.chip_dnd_custom && parseNonNegInt(etCustomMin.getText().toString(), 0) <= 0) {
+                Toast.makeText(this, R.string.toast_dnd_need_minutes, Toast.LENGTH_SHORT).show();
+                return;
             }
+            long untilMs = resolveDndUntilMs(checkedChip, etCustomMin, untilHm[0], untilHm[1], nowMs);
 
             PrefsManager.TimedDndRule rule = new PrefsManager.TimedDndRule();
             rule.targetType = targetType;
@@ -2134,11 +2675,43 @@ public class MainActivity extends AppCompatActivity {
             }
 
             ProfileController.startTimedDnd(this, rule);
-            Toast.makeText(this, R.string.toast_dnd_activated, Toast.LENGTH_SHORT).show();
+            if (untilMs > 0L) {
+                Toast.makeText(
+                        this,
+                        getString(R.string.toast_dnd_activated_until_fmt, ProfileController.formatTriggerTimeHm(untilMs)),
+                        Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, R.string.toast_dnd_activated, Toast.LENGTH_SHORT).show();
+            }
             dlg.dismiss();
             refreshUi();
         }));
         dlg.show();
+    }
+
+    private long resolveDndUntilMs(int checkedChip, EditText etCustomMin, int untilH, int untilM, long nowMs) {
+        if (checkedChip == R.id.chip_dnd_15m) return ProfileController.computeEndTimeForMinutes(15, nowMs);
+        if (checkedChip == R.id.chip_dnd_30m) return ProfileController.computeEndTimeForMinutes(30, nowMs);
+        if (checkedChip == R.id.chip_dnd_1h) return ProfileController.computeEndTimeForMinutes(60, nowMs);
+        if (checkedChip == R.id.chip_dnd_2h) return ProfileController.computeEndTimeForMinutes(120, nowMs);
+        if (checkedChip == R.id.chip_dnd_4h) return ProfileController.computeEndTimeForMinutes(240, nowMs);
+        if (checkedChip == R.id.chip_dnd_custom) {
+            int mins = parseNonNegInt(etCustomMin.getText().toString(), 0);
+            return ProfileController.computeEndTimeForMinutes(mins, nowMs);
+        }
+        if (checkedChip == R.id.chip_dnd_until) {
+            return DndEngine.computeNextOccurrenceTimeMs(untilH, untilM, nowMs);
+        }
+        return 0L;
+    }
+
+    private static boolean isSameCalendarDay(long firstMs, long secondMs) {
+        java.util.Calendar c1 = java.util.Calendar.getInstance();
+        c1.setTimeInMillis(firstMs);
+        java.util.Calendar c2 = java.util.Calendar.getInstance();
+        c2.setTimeInMillis(secondMs);
+        return c1.get(java.util.Calendar.YEAR) == c2.get(java.util.Calendar.YEAR)
+                && c1.get(java.util.Calendar.DAY_OF_YEAR) == c2.get(java.util.Calendar.DAY_OF_YEAR);
     }
 
     private void showModeDndMatrixDialog() {

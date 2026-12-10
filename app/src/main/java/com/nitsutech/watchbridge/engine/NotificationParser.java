@@ -113,6 +113,9 @@ public class NotificationParser {
             List<NotificationCompat.MessagingStyle.Message> messages = style.getMessages();
             if (!messages.isEmpty()) {
                 NotificationCompat.MessagingStyle.Message lastMsg = messages.get(messages.size() - 1);
+                if (isLastMessagingStyleMessageFromSelf(style, messages, lastMsg)) {
+                    return null;
+                }
                 if (lastMsg.getText() != null && !TextUtils.isEmpty(lastMsg.getText().toString())) {
                     text = lastMsg.getText().toString();
                 }
@@ -254,6 +257,69 @@ public class NotificationParser {
         }
 
         return parsed;
+    }
+
+    private static boolean isLastMessagingStyleMessageFromSelf(
+            NotificationCompat.MessagingStyle style,
+            List<NotificationCompat.MessagingStyle.Message> messages,
+            NotificationCompat.MessagingStyle.Message lastMsg
+    ) {
+        if (style == null || lastMsg == null) return false;
+        Person user = style.getUser();
+        Person msgPerson = lastMsg.getPerson();
+        String userName = (user != null && user.getName() != null) ? user.getName().toString() : null;
+        String userKey = user != null ? user.getKey() : null;
+        String msgName = (msgPerson != null && msgPerson.getName() != null) ? msgPerson.getName().toString() : null;
+        String msgKey = msgPerson != null ? msgPerson.getKey() : null;
+
+        boolean hasOtherNonNullPerson = false;
+        if (messages != null && messages.size() > 1) {
+            for (int i = 0; i < messages.size() - 1; i++) {
+                Person prev = messages.get(i).getPerson();
+                if (prev != null && !isOwnPersonMatch(userName, userKey,
+                        prev.getName() != null ? prev.getName().toString() : null, prev.getKey())) {
+                    hasOtherNonNullPerson = true;
+                    break;
+                }
+            }
+        }
+        return isOwnMessagingStyleSender(
+                userName, userKey, msgName, msgKey, msgPerson != null,
+                messages != null ? messages.size() : 0, hasOtherNonNullPerson
+        );
+    }
+
+    public static boolean isOwnMessagingStyleSender(
+            String userName,
+            String userKey,
+            String msgSenderName,
+            String msgSenderKey,
+            boolean msgHasPerson,
+            int totalMessages,
+            boolean hasOtherNonNullPerson
+    ) {
+        if (!msgHasPerson) {
+            // In Android MessagingStyle, a Message with person == null represents the local user,
+            // especially when preceded by incoming messages that carry a sender Person.
+            return totalMessages > 1 && hasOtherNonNullPerson;
+        }
+        return isOwnPersonMatch(userName, userKey, msgSenderName, msgSenderKey);
+    }
+
+    private static boolean isOwnPersonMatch(String userName, String userKey, String msgName, String msgKey) {
+        if (userKey != null && !userKey.trim().isEmpty()
+                && msgKey != null && userKey.trim().equals(msgKey.trim())) {
+            return true;
+        }
+        if (userName != null && !userName.trim().isEmpty()
+                && msgName != null && userName.trim().equalsIgnoreCase(msgName.trim())) {
+            return true;
+        }
+        if (msgName != null) {
+            String low = msgName.trim().toLowerCase(Locale.ROOT);
+            return "you".equals(low) || "tú".equals(low) || "tu".equals(low) || "yo".equals(low);
+        }
+        return false;
     }
 
     private static boolean isSourceNotificationSilent(
