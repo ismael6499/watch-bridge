@@ -152,6 +152,17 @@
     <string name="btn_dlg_test_haptic">⌚ Test Vibration on Watch</string>
     <string name="toast_haptic_test_sent">Vibration pattern sent to Watch</string>
     <string name="toast_haptic_test_no_watch">Watch not connected right now</string>
+    <string name="btn_haptic_record_idle">👆 Hold to Record Pattern (vibrates while held)</string>
+    <string name="btn_haptic_record_active">🔴 Vibrating… release to pause</string>
+    <string name="btn_haptic_save_preset">💾 Save Vibration</string>
+    <string name="btn_haptic_delete_preset">🗑️ Delete</string>
+    <string name="haptic_follow_app">Follow App Pattern</string>
+    <string name="haptic_saved_prefix_fmt">✨ %1$s (%2$s)</string>
+    <string name="dlg_save_haptic_title">Save Custom Vibration</string>
+    <string name="hint_save_haptic_name">Name (e.g. Quick Double, Boss)</string>
+    <string name="toast_haptic_saved">Vibration saved</string>
+    <string name="toast_haptic_deleted">Saved vibration deleted</string>
+    <string name="toast_haptic_need_pattern">Record or enter a pattern first</string>
     <string name="dlg_silent_watch_section">Silent Delivery on Watch (ignores phone vibration/sound)</string>
     <string name="label_silent_mode">Watch Delivery Mode</string>
     <string name="label_silent_window">Schedule Window</string>

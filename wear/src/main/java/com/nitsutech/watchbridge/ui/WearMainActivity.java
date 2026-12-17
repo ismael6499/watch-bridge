@@ -9,6 +9,9 @@ import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.ImageDecoder;
+import android.graphics.drawable.AnimatedImageDrawable;
+import android.graphics.drawable.Drawable;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -46,6 +49,7 @@ import com.nitsutech.watchbridge.wear.WatchPrefsManager;
 import com.nitsutech.watchbridge.wear.WearProtocol;
 
 import java.util.ArrayDeque;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
@@ -1013,12 +1017,8 @@ public class WearMainActivity extends AppCompatActivity {
             if (!TextUtils.isEmpty(m.mediaBase64)) {
                 try {
                     byte[] bytes = Base64.decode(m.mediaBase64, Base64.DEFAULT);
-                    Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
-                    if (bmp != null) {
-                        ImageView iv = new ImageView(this);
-                        iv.setImageBitmap(bmp);
-                        iv.setAdjustViewBounds(true);
-                        iv.setMaxHeight(260);
+                    ImageView iv = createMediaImageView(bytes);
+                    if (iv != null) {
                         row.addView(iv);
                     }
                 } catch (Exception ignored) {
@@ -1073,6 +1073,29 @@ public class WearMainActivity extends AppCompatActivity {
                 llQuickReplies.addView(qb);
             }
         }
+    }
+
+    private ImageView createMediaImageView(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) return null;
+        ImageView iv = new ImageView(this);
+        iv.setAdjustViewBounds(true);
+        iv.setMaxHeight(260);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                ImageDecoder.Source source = ImageDecoder.createSource(ByteBuffer.wrap(bytes));
+                Drawable drawable = ImageDecoder.decodeDrawable(source);
+                iv.setImageDrawable(drawable);
+                if (drawable instanceof AnimatedImageDrawable) {
+                    ((AnimatedImageDrawable) drawable).start();
+                }
+                return iv;
+            } catch (Exception ignored) {
+            }
+        }
+        Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+        if (bmp == null) return null;
+        iv.setImageBitmap(bmp);
+        return iv;
     }
 
     private void renderAppsControl() {

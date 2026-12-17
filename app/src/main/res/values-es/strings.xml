@@ -152,6 +152,17 @@
     <string name="btn_dlg_test_haptic">⌚ Probar vibración en reloj</string>
     <string name="toast_haptic_test_sent">Patrón de vibración enviado al reloj</string>
     <string name="toast_haptic_test_no_watch">El reloj no está conectado ahora</string>
+    <string name="btn_haptic_record_idle">👆 Mantener apretado para armar vibración</string>
+    <string name="btn_haptic_record_active">🔴 Vibrando… soltá para pausar</string>
+    <string name="btn_haptic_save_preset">💾 Guardar vibración</string>
+    <string name="btn_haptic_delete_preset">🗑️ Borrar</string>
+    <string name="haptic_follow_app">Seguir Patrón de la App</string>
+    <string name="haptic_saved_prefix_fmt">✨ %1$s (%2$s)</string>
+    <string name="dlg_save_haptic_title">Guardar Vibración Personalizada</string>
+    <string name="hint_save_haptic_name">Nombre (ej. Doble Rápido, Jefe)</string>
+    <string name="toast_haptic_saved">Vibración guardada</string>
+    <string name="toast_haptic_deleted">Vibración guardada eliminada</string>
+    <string name="toast_haptic_need_pattern">Grabá o ingresá un patrón primero</string>
     <string name="dlg_silent_watch_section">Silencio en Reloj (llega sin vibrar aunque vibre el celular)</string>
     <string name="label_silent_mode">Modo en el Reloj</string>
     <string name="label_silent_window">Franja Horaria</string>

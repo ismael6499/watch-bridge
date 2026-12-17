@@ -1721,9 +1721,12 @@ public class MainActivity extends AppCompatActivity {
         EditText etGroupCooldownSec = v.findViewById(R.id.et_dlg_group_cooldown_sec);
 
         Spinner spSoundMode = v.findViewById(R.id.sp_dlg_phone_sound);
-        Spinner spHaptic = v.findViewById(R.id.sp_dlg_haptic_pattern);
-        View llCustomHaptic = v.findViewById(R.id.ll_dlg_custom_haptic);
-        EditText etCustomHaptic = v.findViewById(R.id.et_dlg_custom_haptic);
+        HapticPickerHelper hapticUi = bindHapticPicker(
+                v.findViewById(R.id.inc_app_haptic),
+                false,
+                rule.hapticPattern,
+                rule.customHapticPattern
+        );
         SwitchMaterial swAppSilentVips = v.findViewById(R.id.sw_dlg_app_silent_allow_vips);
         SwitchMaterial swAppSilentUrgent = v.findViewById(R.id.sw_dlg_app_silent_allow_urgent);
         EditText etAppSilentAllowed = v.findViewById(R.id.et_dlg_app_silent_allowed_senders);
@@ -1765,43 +1768,6 @@ public class MainActivity extends AppCompatActivity {
         });
         spSoundMode.setSelection(Math.min(2, Math.max(0, rule.phoneSoundMode)));
 
-        bindSpinner(spHaptic, new String[]{
-                getString(R.string.haptic_teams_double),
-                getString(R.string.haptic_wa_long_short),
-                getString(R.string.haptic_group_short),
-                getString(R.string.haptic_urgent_wake),
-                getString(R.string.haptic_custom)
-        });
-        int initHaptic = Math.min(4, Math.max(0, rule.hapticPattern));
-        spHaptic.setSelection(initHaptic);
-        etCustomHaptic.setText(rule.customHapticPattern != null ? rule.customHapticPattern : "");
-        llCustomHaptic.setVisibility(initHaptic == 4 ? View.VISIBLE : View.GONE);
-        spHaptic.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(android.widget.AdapterView<?> parent, View view, int pos, long id) {
-                llCustomHaptic.setVisibility(pos == 4 ? View.VISIBLE : View.GONE);
-            }
-
-            @Override
-            public void onNothingSelected(android.widget.AdapterView<?> parent) {
-            }
-        });
-
-        v.findViewById(R.id.btn_haptic_add_short).setOnClickListener(view -> appendCustomHapticStep(etCustomHaptic, 140, false));
-        v.findViewById(R.id.btn_haptic_add_long).setOnClickListener(view -> appendCustomHapticStep(etCustomHaptic, 360, false));
-        v.findViewById(R.id.btn_haptic_add_pause).setOnClickListener(view -> appendCustomHapticStep(etCustomHaptic, 200, true));
-        v.findViewById(R.id.btn_haptic_clear).setOnClickListener(view -> etCustomHaptic.setText(""));
-        v.findViewById(R.id.btn_dlg_test_haptic).setOnClickListener(view -> {
-            int pat = spHaptic.getSelectedItemPosition();
-            String custom = etCustomHaptic.getText().toString().trim();
-            WearDataLayerManager.sendHapticTestAsync(this, pat, custom, sent -> runOnUiThread(() ->
-                    Toast.makeText(
-                            this,
-                            sent ? R.string.toast_haptic_test_sent : R.string.toast_haptic_test_no_watch,
-                            Toast.LENGTH_SHORT
-                    ).show()));
-        });
-
         swAppSilentVips.setChecked(rule.silentAllowVips);
         swAppSilentUrgent.setChecked(rule.silentAllowUrgent);
         etAppSilentAllowed.setText(rule.silentAllowedSenders != null ? rule.silentAllowedSenders : "");
@@ -1818,8 +1784,8 @@ public class MainActivity extends AppCompatActivity {
             target.groupCooldownSec = parseNonNegInt(etGroupCooldownSec.getText().toString(), 0);
 
             target.phoneSoundMode = spSoundMode.getSelectedItemPosition();
-            target.hapticPattern = spHaptic.getSelectedItemPosition();
-            target.customHapticPattern = etCustomHaptic.getText().toString().trim();
+            target.hapticPattern = hapticUi.getSelectedPatternCode();
+            target.customHapticPattern = hapticUi.getSelectedCustomPattern();
             target.silentAllowVips = swAppSilentVips.isChecked();
             target.silentAllowUrgent = swAppSilentUrgent.isChecked();
             target.silentAllowedSenders = etAppSilentAllowed.getText().toString().trim();
@@ -1925,6 +1891,332 @@ public class MainActivity extends AppCompatActivity {
                 .show();
     }
 
+    private static class HapticOption {
+        final int patternCode;
+        final String savedPresetId;
+        final String savedPatternMs;
+        final String label;
+
+        HapticOption(int patternCode, String savedPresetId, String savedPatternMs, String label) {
+            this.patternCode = patternCode;
+            this.savedPresetId = savedPresetId;
+            this.savedPatternMs = savedPatternMs;
+            this.label = label;
+        }
+    }
+
+    private static class HapticPickerHelper {
+        Spinner spHaptic;
+        View llCustom;
+        EditText etCustom;
+        Button btnRecordPad;
+        Button btnDeletePreset;
+        Button btnTest;
+        final List<HapticOption> options = new ArrayList<>();
+
+        HapticOption currentOption() {
+            int pos = spHaptic.getSelectedItemPosition();
+            if (pos >= 0 && pos < options.size()) {
+                return options.get(pos);
+            }
+            return null;
+        }
+
+        int getSelectedPatternCode() {
+            HapticOption opt = currentOption();
+            return opt != null ? opt.patternCode : 0;
+        }
+
+        String getSelectedCustomPattern() {
+            HapticOption opt = currentOption();
+            if (opt != null && opt.patternCode == 4) {
+                return etCustom.getText().toString().trim();
+            }
+            return "";
+        }
+    }
+
+    private HapticPickerHelper bindHapticPicker(
+            View root,
+            boolean includeFollowApp,
+            int initPattern,
+            String initCustomMs
+    ) {
+        HapticPickerHelper helper = new HapticPickerHelper();
+        helper.spHaptic = root.findViewById(R.id.sp_dlg_haptic_pattern);
+        helper.llCustom = root.findViewById(R.id.ll_dlg_custom_haptic);
+        helper.etCustom = root.findViewById(R.id.et_dlg_custom_haptic);
+        helper.btnRecordPad = root.findViewById(R.id.btn_haptic_record_pad);
+        helper.btnDeletePreset = root.findViewById(R.id.btn_haptic_delete_preset);
+        helper.btnTest = root.findViewById(R.id.btn_dlg_test_haptic);
+
+        final boolean[] isBinding = new boolean[]{false};
+        java.util.function.Consumer<HapticOption> applyOptionUi = opt -> {
+            boolean isCustom = opt != null && opt.patternCode == 4;
+            helper.llCustom.setVisibility(isCustom ? View.VISIBLE : View.GONE);
+            if (opt != null && opt.savedPresetId != null) {
+                helper.etCustom.setText(opt.savedPatternMs);
+                helper.btnDeletePreset.setVisibility(View.VISIBLE);
+            } else {
+                helper.btnDeletePreset.setVisibility(View.GONE);
+            }
+            boolean canTest = opt != null && opt.patternCode >= 0;
+            helper.btnTest.setVisibility(canTest ? View.VISIBLE : View.GONE);
+        };
+
+        Runnable[] rebuildRef = new Runnable[1];
+        final int[] targetCode = new int[]{initPattern};
+        final String[] targetCustom = new String[]{initCustomMs != null ? initCustomMs.trim() : ""};
+        final String[] targetPresetId = new String[]{null};
+
+        rebuildRef[0] = () -> {
+            isBinding[0] = true;
+            helper.options.clear();
+            if (includeFollowApp) {
+                helper.options.add(new HapticOption(-1, null, null, getString(R.string.haptic_follow_app)));
+            }
+            helper.options.add(new HapticOption(0, null, null, getString(R.string.haptic_teams_double)));
+            helper.options.add(new HapticOption(1, null, null, getString(R.string.haptic_wa_long_short)));
+            helper.options.add(new HapticOption(2, null, null, getString(R.string.haptic_group_short)));
+            helper.options.add(new HapticOption(3, null, null, getString(R.string.haptic_urgent_wake)));
+
+            for (PrefsManager.CustomVibrationPreset p : prefs.getCustomVibrationPresets()) {
+                if (p == null || TextUtils.isEmpty(p.name) || TextUtils.isEmpty(p.patternMs)) continue;
+                helper.options.add(new HapticOption(
+                        4, p.id, p.patternMs,
+                        getString(R.string.haptic_saved_prefix_fmt, p.name, p.patternMs)
+                ));
+            }
+            helper.options.add(new HapticOption(4, null, null, getString(R.string.haptic_custom)));
+
+            String[] labels = new String[helper.options.size()];
+            for (int i = 0; i < helper.options.size(); i++) {
+                labels[i] = helper.options.get(i).label;
+            }
+            bindSpinner(helper.spHaptic, labels);
+
+            int selIdx = 0;
+            if (targetPresetId[0] != null) {
+                for (int i = 0; i < helper.options.size(); i++) {
+                    if (targetPresetId[0].equals(helper.options.get(i).savedPresetId)) {
+                        selIdx = i;
+                        break;
+                    }
+                }
+            } else if (targetCode[0] == 4) {
+                boolean matchedSaved = false;
+                if (!targetCustom[0].isEmpty()) {
+                    for (int i = 0; i < helper.options.size(); i++) {
+                        HapticOption o = helper.options.get(i);
+                        if (o.savedPresetId != null && targetCustom[0].equals(o.savedPatternMs.trim())) {
+                            selIdx = i;
+                            matchedSaved = true;
+                            break;
+                        }
+                    }
+                }
+                if (!matchedSaved) {
+                    selIdx = helper.options.size() - 1;
+                    helper.etCustom.setText(targetCustom[0]);
+                }
+            } else {
+                for (int i = 0; i < helper.options.size(); i++) {
+                    if (helper.options.get(i).patternCode == targetCode[0] && helper.options.get(i).savedPresetId == null) {
+                        selIdx = i;
+                        break;
+                    }
+                }
+            }
+            helper.spHaptic.setSelection(selIdx);
+            applyOptionUi.accept(helper.options.get(selIdx));
+            isBinding[0] = false;
+        };
+        rebuildRef[0].run();
+
+        helper.spHaptic.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(android.widget.AdapterView<?> parent, View view, int pos, long id) {
+                if (isBinding[0]) return;
+                HapticOption opt = helper.currentOption();
+                applyOptionUi.accept(opt);
+            }
+
+            @Override
+            public void onNothingSelected(android.widget.AdapterView<?> parent) {
+            }
+        });
+
+        root.findViewById(R.id.btn_haptic_add_short).setOnClickListener(v -> appendCustomHapticStep(helper.etCustom, 140, false));
+        root.findViewById(R.id.btn_haptic_add_long).setOnClickListener(v -> appendCustomHapticStep(helper.etCustom, 360, false));
+        root.findViewById(R.id.btn_haptic_add_pause).setOnClickListener(v -> appendCustomHapticStep(helper.etCustom, 200, true));
+        root.findViewById(R.id.btn_haptic_clear).setOnClickListener(v -> helper.etCustom.setText(""));
+
+        setupHoldToRecordPad(helper.btnRecordPad, helper.etCustom);
+
+        root.findViewById(R.id.btn_haptic_save_preset).setOnClickListener(v -> {
+            String pat = helper.etCustom.getText().toString().trim();
+            if (pat.isEmpty()) {
+                Toast.makeText(this, R.string.toast_haptic_need_pattern, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            Context ctx = dialogContext();
+            int pad = Math.round(16 * getResources().getDisplayMetrics().density);
+            int innerPad = Math.round(10 * getResources().getDisplayMetrics().density);
+            android.widget.FrameLayout box = new android.widget.FrameLayout(ctx);
+            box.setPadding(pad, innerPad, pad, 0);
+            EditText etPresetName = new EditText(ctx);
+            etPresetName.setHint(R.string.hint_save_haptic_name);
+            etPresetName.setBackgroundResource(R.drawable.bg_dialog_input);
+            etPresetName.setPadding(innerPad, innerPad, innerPad, innerPad);
+            etPresetName.setTextColor(getColor(R.color.text_primary));
+            etPresetName.setHintTextColor(getColor(R.color.text_secondary));
+            HapticOption cur = helper.currentOption();
+            if (cur != null && cur.savedPresetId != null) {
+                for (PrefsManager.CustomVibrationPreset p : prefs.getCustomVibrationPresets()) {
+                    if (cur.savedPresetId.equals(p.id)) {
+                        etPresetName.setText(p.name);
+                        break;
+                    }
+                }
+            }
+            box.addView(etPresetName);
+            newAlertDialogBuilder()
+                    .setTitle(R.string.dlg_save_haptic_title)
+                    .setView(box)
+                    .setPositiveButton(R.string.btn_save, (d, w) -> {
+                        String name = etPresetName.getText().toString().trim();
+                        if (name.isEmpty()) return;
+                        PrefsManager.CustomVibrationPreset saved = prefs.saveCustomVibrationPreset(name, pat);
+                        if (saved != null) {
+                            targetCode[0] = 4;
+                            targetCustom[0] = saved.patternMs;
+                            targetPresetId[0] = saved.id;
+                            rebuildRef[0].run();
+                            Toast.makeText(this, R.string.toast_haptic_saved, Toast.LENGTH_SHORT).show();
+                        }
+                    })
+                    .setNegativeButton(R.string.btn_cancel, null)
+                    .show();
+        });
+
+        helper.btnDeletePreset.setOnClickListener(v -> {
+            HapticOption cur = helper.currentOption();
+            if (cur == null || cur.savedPresetId == null) return;
+            prefs.deleteCustomVibrationPreset(cur.savedPresetId);
+            targetCode[0] = 4;
+            targetCustom[0] = helper.etCustom.getText().toString().trim();
+            targetPresetId[0] = null;
+            rebuildRef[0].run();
+            Toast.makeText(this, R.string.toast_haptic_deleted, Toast.LENGTH_SHORT).show();
+        });
+
+        helper.btnTest.setOnClickListener(v -> {
+            int pat = helper.getSelectedPatternCode();
+            if (pat < 0) return;
+            String custom = helper.getSelectedCustomPattern();
+            WearDataLayerManager.sendHapticTestAsync(this, pat, custom, sent -> runOnUiThread(() ->
+                    Toast.makeText(
+                            this,
+                            sent ? R.string.toast_haptic_test_sent : R.string.toast_haptic_test_no_watch,
+                            Toast.LENGTH_SHORT
+                    ).show()));
+        });
+
+        return helper;
+    }
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private void setupHoldToRecordPad(Button btnRecordPad, EditText etCustom) {
+        final android.os.Vibrator vibrator;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            android.os.VibratorManager vm = (android.os.VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+            vibrator = vm != null ? vm.getDefaultVibrator() : null;
+        } else {
+            vibrator = (android.os.Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+        }
+        final long[] pressStartMs = new long[]{0L};
+        final long[] lastReleaseMs = new long[]{0L};
+
+        btnRecordPad.setOnTouchListener((view, event) -> {
+            int action = event.getActionMasked();
+            if (action == android.view.MotionEvent.ACTION_DOWN) {
+                if (view.getParent() != null) {
+                    view.getParent().requestDisallowInterceptTouchEvent(true);
+                }
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (lastReleaseMs[0] > 0L && (now - lastReleaseMs[0]) <= 2500L) {
+                    int pauseMs = (int) Math.max(60L, Math.min(2000L, now - lastReleaseMs[0]));
+                    appendRecordedTiming(etCustom, pauseMs, true);
+                } else {
+                    etCustom.setText("");
+                }
+                pressStartMs[0] = now;
+                btnRecordPad.setText(R.string.btn_haptic_record_active);
+                if (vibrator != null && vibrator.hasVibrator()) {
+                    try {
+                        vibrator.vibrate(android.os.VibrationEffect.createOneShot(
+                                3000L, android.os.VibrationEffect.DEFAULT_AMPLITUDE));
+                    } catch (Exception ignored) {
+                    }
+                }
+                return true;
+            } else if (action == android.view.MotionEvent.ACTION_UP
+                    || action == android.view.MotionEvent.ACTION_CANCEL) {
+                if (vibrator != null) {
+                    try {
+                        vibrator.cancel();
+                    } catch (Exception ignored) {
+                    }
+                }
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (pressStartMs[0] > 0L) {
+                    int holdMs = (int) Math.max(50L, Math.min(2000L, now - pressStartMs[0]));
+                    appendRecordedTiming(etCustom, holdMs, false);
+                    pressStartMs[0] = 0L;
+                    lastReleaseMs[0] = now;
+                }
+                btnRecordPad.setText(R.string.btn_haptic_record_idle);
+                if (view.getParent() != null) {
+                    view.getParent().requestDisallowInterceptTouchEvent(false);
+                }
+                return true;
+            }
+            return false;
+        });
+    }
+
+    private void appendRecordedTiming(EditText et, int ms, boolean isPause) {
+        String raw = et.getText().toString().trim();
+        List<Integer> vals = new ArrayList<>();
+        if (!raw.isEmpty()) {
+            for (String p : raw.split("[,;\\s]+")) {
+                if (p == null || p.trim().isEmpty()) continue;
+                try {
+                    int v = Integer.parseInt(p.trim());
+                    if (v > 0) vals.add(v);
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        if (isPause) {
+            if (!vals.isEmpty() && vals.size() % 2 == 1) {
+                vals.add(ms);
+            }
+        } else {
+            if (vals.size() % 2 == 1) {
+                vals.add(120);
+            }
+            vals.add(ms);
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < vals.size(); i++) {
+            if (i > 0) sb.append(", ");
+            sb.append(vals.get(i));
+        }
+        et.setText(sb.toString());
+        et.setSelection(et.getText().length());
+    }
+
     private void appendCustomHapticStep(EditText et, int durationMs, boolean isPause) {
         String raw = et.getText().toString().trim();
         List<Integer> vals = new ArrayList<>();
@@ -2007,6 +2299,12 @@ public class MainActivity extends AppCompatActivity {
         cbVip.setChecked(target.isVip);
         cbPhoneAlarm.setChecked(target.phoneAlarmOverride);
         cbSilentUrgent.setChecked(target.silentAllowUrgent);
+        HapticPickerHelper senderHapticUi = bindHapticPicker(
+                v.findViewById(R.id.inc_sender_haptic),
+                true,
+                target.hapticPattern,
+                target.customHapticPattern
+        );
         SilentWatchUiHelper silentUi = bindSilentWatchUi(
                 v, true,
                 target.silentWatchMode,
@@ -2024,6 +2322,8 @@ public class MainActivity extends AppCompatActivity {
             dest.cooldownSec = parseNonNegInt(etCooldownSec.getText().toString(), 0);
             dest.isVip = cbVip.isChecked();
             dest.phoneAlarmOverride = cbPhoneAlarm.isChecked();
+            dest.hapticPattern = senderHapticUi.getSelectedPatternCode();
+            dest.customHapticPattern = senderHapticUi.getSelectedCustomPattern();
             dest.silentAllowUrgent = cbSilentUrgent.isChecked();
             dest.silentWatchMode = silentUi.getSelectedMode();
             dest.silentStartHour = silentUi.startHour;
@@ -2152,6 +2452,7 @@ public class MainActivity extends AppCompatActivity {
             exportObj.put("whatsAppQuickReplies", prefs.getWhatsAppQuickRepliesRaw());
             exportObj.put("respectSystemDnd", prefs.isRespectSystemDndEnabled());
             exportObj.put("vaultRetentionDays", prefs.getVaultRetentionDays());
+            exportObj.put("customVibrationPresets", prefs.getCustomVibrationPresets());
             Gson gson = new GsonBuilder().setPrettyPrinting().create();
             String json = gson.toJson(exportObj);
             runOnUiThread(() -> newAlertDialogBuilder()
@@ -2290,6 +2591,15 @@ public class MainActivity extends AppCompatActivity {
                             }
                             if (obj.has("vaultRetentionDays")) {
                                 prefs.setVaultRetentionDays(obj.get("vaultRetentionDays").getAsInt());
+                            }
+                            if (obj.has("customVibrationPresets") && obj.get("customVibrationPresets").isJsonArray()) {
+                                List<PrefsManager.CustomVibrationPreset> importedVibs = gson.fromJson(
+                                        obj.get("customVibrationPresets"),
+                                        new TypeToken<List<PrefsManager.CustomVibrationPreset>>() {}.getType()
+                                );
+                                if (importedVibs != null) {
+                                    prefs.setCustomVibrationPresets(importedVibs);
+                                }
                             }
                             ScheduleAndTimerReceiver.evaluateNowAndReschedule(this, prefs);
                             PersistentRepeatForegroundService.stopSessionsSilencedByDnd(this);

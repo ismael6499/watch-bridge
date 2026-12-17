@@ -221,6 +221,10 @@
                 android:text="@string/dlg_alarm_override"
                 android:textColor="@color/text_primary"
                 android:textSize="13sp" />
+
+            <include
+                android:id="@+id/inc_sender_haptic"
+                layout="@layout/include_haptic_picker" />
         </LinearLayout>
 
         <!-- SECTION 3: SILENT WATCH DELIVERY -->

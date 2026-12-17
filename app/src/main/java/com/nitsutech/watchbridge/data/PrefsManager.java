@@ -68,6 +68,7 @@ public class PrefsManager {
     private static final String KEY_RESPECT_SYSTEM_DND = "respect_system_dnd";
     private static final String KEY_VAULT_RETENTION_DAYS = "vault_retention_days";
     private static final String KEY_LAST_VAULT_PRUNE_MS = "last_vault_prune_ms";
+    private static final String KEY_CUSTOM_VIBRATIONS_JSON = "custom_vibrations_json";
 
     private static final String DEFAULT_KEYWORDS = "urgent, urgente, deploy, produccion, producción, caido, caído, llamame, call me";
     public static final String DEFAULT_TEAMS_REPLIES_ES = "Ahí lo reviso|Dame 10 minutos|Estoy en reunión, ya te respondo|Ok, gracias";
@@ -883,5 +884,69 @@ public class PrefsManager {
         long cutoff = now - (days * 86_400_000L);
         AppDatabase db = AppDatabase.getInstance(context);
         db.executor().execute(() -> db.chatMessageDao().deleteExpiredDismissedSync(cutoff));
+    }
+
+    // =========================================================================
+    // Saved Custom Vibration Presets (reusable across App Rules & Sender Rules)
+    // =========================================================================
+
+    public static class CustomVibrationPreset {
+        public String id = "";
+        public String name = "";
+        public String patternMs = "";
+    }
+
+    public List<CustomVibrationPreset> getCustomVibrationPresets() {
+        String json = prefs.getString(KEY_CUSTOM_VIBRATIONS_JSON, "[]");
+        try {
+            Type type = new TypeToken<ArrayList<CustomVibrationPreset>>() {}.getType();
+            List<CustomVibrationPreset> list = gson.fromJson(json, type);
+            return list != null ? list : new ArrayList<>();
+        } catch (Exception e) {
+            return new ArrayList<>();
+        }
+    }
+
+    public void setCustomVibrationPresets(List<CustomVibrationPreset> presets) {
+        List<CustomVibrationPreset> clean = presets != null ? presets : new ArrayList<>();
+        prefs.edit().putString(KEY_CUSTOM_VIBRATIONS_JSON, gson.toJson(clean)).apply();
+    }
+
+    public CustomVibrationPreset saveCustomVibrationPreset(String name, String patternMs) {
+        String cleanName = name == null ? "" : name.trim();
+        String cleanPattern = patternMs == null ? "" : patternMs.trim();
+        if (cleanName.isEmpty() || cleanPattern.isEmpty()) return null;
+
+        List<CustomVibrationPreset> list = getCustomVibrationPresets();
+        CustomVibrationPreset updated = null;
+        for (CustomVibrationPreset p : list) {
+            if (p != null && cleanName.equalsIgnoreCase(p.name)) {
+                p.name = cleanName;
+                p.patternMs = cleanPattern;
+                updated = p;
+                break;
+            }
+        }
+        if (updated == null) {
+            updated = new CustomVibrationPreset();
+            updated.id = "vib_" + System.currentTimeMillis();
+            updated.name = cleanName;
+            updated.patternMs = cleanPattern;
+            list.add(updated);
+        }
+        setCustomVibrationPresets(list);
+        return updated;
+    }
+
+    public void deleteCustomVibrationPreset(String id) {
+        if (TextUtils.isEmpty(id)) return;
+        List<CustomVibrationPreset> list = getCustomVibrationPresets();
+        List<CustomVibrationPreset> next = new ArrayList<>();
+        for (CustomVibrationPreset p : list) {
+            if (p != null && !id.equals(p.id)) {
+                next.add(p);
+            }
+        }
+        setCustomVibrationPresets(next);
     }
 }

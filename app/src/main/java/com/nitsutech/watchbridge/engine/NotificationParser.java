@@ -13,12 +13,14 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
+import android.graphics.Movie;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.Icon;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -53,6 +55,8 @@ import java.util.regex.Pattern;
 
 public class NotificationParser {
 
+    private static final int MAX_WATCH_MEDIA_BYTES = 36_000;
+    private static final int MAX_INPUT_GIF_BYTES = 2 * 1024 * 1024;
     private static final Pattern PHOTO_COUNT_PATTERN = Pattern.compile(
             "(?:^|\\D)(\\d+)\\s*(?:photos?|fotos?|images?|im[aá]genes?|stickers?)(?:\\b|$)",
             Pattern.CASE_INSENSITIVE
@@ -128,11 +132,33 @@ public class NotificationParser {
                     }
                 }
                 List<Bitmap> styleBitmaps = new ArrayList<>();
+                boolean handledAnimatedStyleMedia = false;
                 for (int i = messages.size() - 1; i >= 0 && styleBitmaps.size() < 4; i--) {
                     NotificationCompat.MessagingStyle.Message m = messages.get(i);
                     if (m.getDataUri() != null) {
                         String mime = m.getDataMimeType();
-                        if (mime != null && !mime.toLowerCase(Locale.ROOT).startsWith("image/")) {
+                        if (TextUtils.isEmpty(mime)) {
+                            try {
+                                mime = context.getContentResolver().getType(m.getDataUri());
+                            } catch (Exception ignored) {
+                            }
+                        }
+                        String mimeLow = mime != null ? mime.toLowerCase(Locale.ROOT) : "";
+                        if (!handledAnimatedStyleMedia && styleBitmaps.isEmpty()) {
+                            if ("image/gif".equals(mimeLow) && attachGifFromUri(context, m.getDataUri(), parsed)) {
+                                handledAnimatedStyleMedia = true;
+                                break;
+                            }
+                            if ("image/webp".equals(mimeLow) && attachAnimatedWebpFromUri(context, m.getDataUri(), parsed)) {
+                                handledAnimatedStyleMedia = true;
+                                break;
+                            }
+                            if (mimeLow.startsWith("video/") && attachVideoFromUri(context, m.getDataUri(), isGifText(text), parsed)) {
+                                handledAnimatedStyleMedia = true;
+                                break;
+                            }
+                        }
+                        if (!mimeLow.isEmpty() && !mimeLow.startsWith("image/")) {
                             continue;
                         }
                         Bitmap bmp = decodeBitmapFromUri(context, m.getDataUri(), 360);
@@ -141,7 +167,7 @@ public class NotificationParser {
                         }
                     }
                 }
-                if (!styleBitmaps.isEmpty()) {
+                if (!handledAnimatedStyleMedia && !styleBitmaps.isEmpty()) {
                     saveBitmapsToMediaFields(context, styleBitmaps, parsed);
                 }
             }
@@ -612,6 +638,18 @@ public class NotificationParser {
                 || lower.endsWith(".aac") || lower.endsWith(".mp3");
     }
 
+    public static boolean isGifText(String text) {
+        if (text == null || text.trim().isEmpty()) return false;
+        String lower = text.toLowerCase(Locale.ROOT);
+        return lower.contains("gif") || lower.contains("👾") || lower.contains("🎞");
+    }
+
+    public static boolean isStickerText(String text) {
+        if (text == null || text.trim().isEmpty()) return false;
+        String lower = text.toLowerCase(Locale.ROOT);
+        return lower.contains("sticker") || lower.contains("💟");
+    }
+
     public static int parseExpectedPhotoCount(String text) {
         if (text == null || text.trim().isEmpty()) return 0;
         Matcher m = PHOTO_COUNT_PATTERN.matcher(text);
@@ -623,11 +661,13 @@ public class NotificationParser {
                 return 4;
             }
         }
+        if (isGifText(text) || isStickerText(text)) {
+            return 1;
+        }
         String lower = text.toLowerCase(Locale.ROOT);
         if (lower.contains("📷") || lower.contains("📸")
                 || lower.contains("photo") || lower.contains("foto")
-                || lower.contains("image") || lower.contains("imagen")
-                || lower.contains("sticker") || lower.contains("gif")) {
+                || lower.contains("image") || lower.contains("imagen")) {
             return 1;
         }
         return 0;
@@ -637,31 +677,47 @@ public class NotificationParser {
         if (context == null || parsed == null || !canReadDirectStorage(context)) {
             return false;
         }
-        int expected = Math.max(1, Math.min(4, parseExpectedPhotoCount(parsed.messageText)));
+        boolean expectGif = isGifText(parsed.messageText);
+        boolean expectSticker = !expectGif && isStickerText(parsed.messageText);
+        int expected = (expectGif || expectSticker)
+                ? 1
+                : Math.max(1, Math.min(4, parseExpectedPhotoCount(parsed.messageText)));
         File ext = Environment.getExternalStorageDirectory();
         if (ext == null) return false;
 
-        String[] relPaths = new String[]{
-                "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images",
-                "Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Images",
-                "WhatsApp/Media/WhatsApp Images",
-                "WhatsApp Business/Media/WhatsApp Business Images"
-        };
+        String[] relPaths;
+        if (expectGif) {
+            relPaths = new String[]{
+                    "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Animated Gifs",
+                    "Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Animated Gifs",
+                    "WhatsApp/Media/WhatsApp Animated Gifs",
+                    "WhatsApp Business/Media/WhatsApp Business Animated Gifs"
+            };
+        } else if (expectSticker) {
+            relPaths = new String[]{
+                    "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Stickers",
+                    "Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Stickers",
+                    "WhatsApp/Media/WhatsApp Stickers",
+                    "WhatsApp Business/Media/WhatsApp Business Stickers"
+            };
+        } else {
+            relPaths = new String[]{
+                    "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images",
+                    "Android/media/com.whatsapp.w4b/WhatsApp Business/Media/WhatsApp Business Images",
+                    "WhatsApp/Media/WhatsApp Images",
+                    "WhatsApp Business/Media/WhatsApp Business Images"
+            };
+        }
+
         long targetTime = parsed.timestamp > 0 ? parsed.timestamp : System.currentTimeMillis();
         long maxAgeWindowMs = 90_000L;
         List<File> candidates = new ArrayList<>();
 
         for (String rel : relPaths) {
             File dir = new File(ext, rel);
-            if (!dir.exists() || !dir.isDirectory()) continue;
-            File[] files = dir.listFiles();
-            if (files == null) continue;
-            for (File f : files) {
-                if (!f.isFile() || !isSupportedImageName(f.getName())) continue;
-                if (Math.abs(targetTime - f.lastModified()) <= maxAgeWindowMs) {
-                    candidates.add(f);
-                }
-            }
+            collectRecentMediaFiles(dir, expectGif, expectSticker, targetTime, maxAgeWindowMs, candidates);
+            File privateDir = new File(dir, "Private");
+            collectRecentMediaFiles(privateDir, expectGif, expectSticker, targetTime, maxAgeWindowMs, candidates);
         }
         if (candidates.isEmpty()) return false;
 
@@ -670,6 +726,24 @@ public class NotificationParser {
         List<File> selected = new ArrayList<>(candidates.subList(0, limit));
         if (selected.size() > 1) {
             selected.sort(Comparator.comparingLong(File::lastModified));
+        }
+
+        if (selected.size() == 1) {
+            File single = selected.get(0);
+            String lowerName = single.getName().toLowerCase(Locale.ROOT);
+            if (lowerName.endsWith(".mp4")) {
+                if (attachMp4FileAsGif(context, single, true, parsed)) {
+                    return true;
+                }
+            } else if (lowerName.endsWith(".gif")) {
+                if (attachGifFile(context, single, parsed)) {
+                    return true;
+                }
+            } else if (lowerName.endsWith(".webp")) {
+                if (attachAnimatedWebpFile(context, single, parsed)) {
+                    return true;
+                }
+            }
         }
 
         List<Bitmap> bitmaps = new ArrayList<>();
@@ -685,11 +759,267 @@ public class NotificationParser {
         return !TextUtils.isEmpty(parsed.mediaBase64);
     }
 
+    private static void collectRecentMediaFiles(
+            File dir,
+            boolean expectGif,
+            boolean expectSticker,
+            long targetTime,
+            long maxAgeWindowMs,
+            List<File> out
+    ) {
+        if (dir == null || !dir.exists() || !dir.isDirectory()) return;
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (!f.isFile() || f.length() <= 0) continue;
+            String name = f.getName();
+            boolean supported = expectGif
+                    ? isSupportedGifName(name)
+                    : (expectSticker ? isSupportedStickerName(name) : isSupportedImageName(name));
+            if (!supported) continue;
+            if (Math.abs(targetTime - f.lastModified()) <= maxAgeWindowMs) {
+                out.add(f);
+            }
+        }
+    }
+
     private static boolean isSupportedImageName(String name) {
         if (name == null) return false;
         String lower = name.toLowerCase(Locale.ROOT);
         return lower.endsWith(".jpg") || lower.endsWith(".jpeg")
                 || lower.endsWith(".png") || lower.endsWith(".webp");
+    }
+
+    private static boolean isSupportedGifName(String name) {
+        if (name == null) return false;
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".mp4") || lower.endsWith(".gif") || lower.endsWith(".webp");
+    }
+
+    private static boolean isSupportedStickerName(String name) {
+        if (name == null) return false;
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".webp") || lower.endsWith(".png") || lower.endsWith(".gif");
+    }
+
+    private static boolean attachMp4FileAsGif(Context context, File file, boolean animate, ParsedMessage parsed) {
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(file.getAbsolutePath());
+            return extractVideoToMediaFields(context, retriever, animate, parsed);
+        } catch (Exception ignored) {
+            return false;
+        } finally {
+            try {
+                retriever.release();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private static boolean attachVideoFromUri(Context context, Uri uri, boolean preferAnimate, ParsedMessage parsed) {
+        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(context, uri);
+            return extractVideoToMediaFields(context, retriever, preferAnimate, parsed);
+        } catch (Exception ignored) {
+            return false;
+        } finally {
+            try {
+                retriever.release();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private static boolean extractVideoToMediaFields(
+            Context context,
+            MediaMetadataRetriever retriever,
+            boolean preferAnimate,
+            ParsedMessage parsed
+    ) {
+        long durationMs = 0L;
+        try {
+            String durStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+            if (!TextUtils.isEmpty(durStr)) {
+                durationMs = Long.parseLong(durStr);
+            }
+        } catch (Exception ignored) {
+        }
+        boolean shouldAnimate = preferAnimate || (durationMs > 0 && durationMs <= 15_000L);
+        if (durationMs <= 0) {
+            durationMs = 1500L;
+        }
+
+        if (!shouldAnimate) {
+            long timeUs = Math.min(durationMs / 4L, 1000L) * 1000L;
+            Bitmap single = extractRetrieverFrame(retriever, timeUs, 360);
+            if (single != null) {
+                saveBitmapToMediaFields(context, single, parsed);
+                return !TextUtils.isEmpty(parsed.mediaBase64);
+            }
+            return false;
+        }
+
+        int frameCount = Math.max(2, Math.min(7, (int) (durationMs / 140L)));
+        long startMs = Math.round(durationMs * 0.08f);
+        long endMs = Math.max(startMs + 100L, Math.round(durationMs * 0.92f));
+        List<Bitmap> frames = new ArrayList<>(frameCount);
+        for (int i = 0; i < frameCount; i++) {
+            long tMs = startMs + ((endMs - startMs) * i) / Math.max(1, frameCount - 1);
+            Bitmap frame = extractRetrieverFrame(retriever, tMs * 1000L, 144);
+            if (frame != null) {
+                frames.add(frame);
+            }
+        }
+        if (frames.isEmpty()) return false;
+        if (frames.size() == 1) {
+            saveBitmapToMediaFields(context, frames.get(0), parsed);
+            return !TextUtils.isEmpty(parsed.mediaBase64);
+        }
+        int delayMs = Math.max(90, Math.min(220, (int) ((endMs - startMs) / frames.size())));
+        return saveAnimatedFramesToMediaFields(context, frames, delayMs, parsed);
+    }
+
+    private static Bitmap extractRetrieverFrame(MediaMetadataRetriever retriever, long timeUs, int maxDim) {
+        try {
+            Bitmap raw;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                raw = retriever.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST, maxDim, maxDim);
+            } else {
+                raw = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST);
+            }
+            return scaleBitmap(raw, maxDim);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static boolean attachGifFile(Context context, File file, ParsedMessage parsed) {
+        try (InputStream is = new FileInputStream(file)) {
+            byte[] bytes = readStreamLimited(is, MAX_INPUT_GIF_BYTES);
+            return attachGifBytes(context, bytes, parsed);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private static boolean attachGifFromUri(Context context, Uri uri, ParsedMessage parsed) {
+        try (InputStream is = context.getContentResolver().openInputStream(uri)) {
+            byte[] bytes = readStreamLimited(is, MAX_INPUT_GIF_BYTES);
+            return attachGifBytes(context, bytes, parsed);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static boolean attachGifBytes(Context context, byte[] bytes, ParsedMessage parsed) {
+        if (!AnimatedGifEncoder.isGifHeader(bytes)) return false;
+        if (bytes.length <= MAX_WATCH_MEDIA_BYTES) {
+            return saveRawMediaBytesToFields(context, bytes, ".gif", parsed);
+        }
+        try {
+            Movie movie = Movie.decodeByteArray(bytes, 0, bytes.length);
+            if (movie != null && movie.width() > 0 && movie.height() > 0 && movie.duration() > 0) {
+                float ratio = Math.min(144f / movie.width(), 144f / movie.height());
+                int tw = Math.max(16, Math.round(movie.width() * Math.min(1f, ratio)));
+                int th = Math.max(16, Math.round(movie.height() * Math.min(1f, ratio)));
+                int duration = movie.duration();
+                int frameCount = 7;
+                List<Bitmap> frames = new ArrayList<>(frameCount);
+                for (int i = 0; i < frameCount; i++) {
+                    int t = (duration * i) / frameCount;
+                    Bitmap frame = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888);
+                    Canvas canvas = new Canvas(frame);
+                    canvas.drawColor(0xFF121212);
+                    canvas.scale((float) tw / movie.width(), (float) th / movie.height());
+                    movie.setTime(t);
+                    movie.draw(canvas, 0f, 0f);
+                    frames.add(frame);
+                }
+                int delayMs = Math.max(90, Math.min(220, duration / frameCount));
+                if (saveAnimatedFramesToMediaFields(context, frames, delayMs, parsed)) {
+                    return true;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        Bitmap fallback = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+        if (fallback != null) {
+            saveBitmapToMediaFields(context, fallback, parsed);
+            return !TextUtils.isEmpty(parsed.mediaBase64);
+        }
+        return false;
+    }
+
+    private static boolean attachAnimatedWebpFile(Context context, File file, ParsedMessage parsed) {
+        try (InputStream is = new FileInputStream(file)) {
+            byte[] bytes = readStreamLimited(is, MAX_WATCH_MEDIA_BYTES + 1);
+            if (bytes != null && bytes.length <= MAX_WATCH_MEDIA_BYTES && AnimatedGifEncoder.isAnimatedWebp(bytes)) {
+                return saveRawMediaBytesToFields(context, bytes, ".webp", parsed);
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    private static boolean attachAnimatedWebpFromUri(Context context, Uri uri, ParsedMessage parsed) {
+        try (InputStream is = context.getContentResolver().openInputStream(uri)) {
+            byte[] bytes = readStreamLimited(is, MAX_WATCH_MEDIA_BYTES + 1);
+            if (bytes != null && bytes.length <= MAX_WATCH_MEDIA_BYTES && AnimatedGifEncoder.isAnimatedWebp(bytes)) {
+                return saveRawMediaBytesToFields(context, bytes, ".webp", parsed);
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    private static boolean saveAnimatedFramesToMediaFields(
+            Context context,
+            List<Bitmap> frames,
+            int delayMs,
+            ParsedMessage parsed
+    ) {
+        if (frames == null || frames.isEmpty()) return false;
+        byte[] gifBytes = AnimatedGifEncoder.encodeBitmaps(frames, delayMs, 128);
+        if (gifBytes == null || gifBytes.length > MAX_WATCH_MEDIA_BYTES) {
+            List<Bitmap> reduced = new ArrayList<>();
+            int step = Math.max(1, frames.size() / 5);
+            for (int i = 0; i < frames.size() && reduced.size() < 5; i += step) {
+                reduced.add(scaleBitmap(frames.get(i), 108));
+            }
+            int adjDelay = Math.max(100, Math.min(260, (delayMs * frames.size()) / Math.max(1, reduced.size())));
+            gifBytes = AnimatedGifEncoder.encodeBitmaps(reduced, adjDelay, 64);
+        }
+        if (gifBytes != null && gifBytes.length > 0 && gifBytes.length <= MAX_WATCH_MEDIA_BYTES) {
+            return saveRawMediaBytesToFields(context, gifBytes, ".gif", parsed);
+        }
+        saveBitmapToMediaFields(context, frames.get(0), parsed);
+        return !TextUtils.isEmpty(parsed.mediaBase64);
+    }
+
+    private static boolean saveRawMediaBytesToFields(
+            Context context,
+            byte[] bytes,
+            String extension,
+            ParsedMessage parsed
+    ) {
+        if (bytes == null || bytes.length == 0 || parsed == null) return false;
+        try {
+            File dir = new File(context.getCacheDir(), "proxy_media");
+            if (!dir.exists()) dir.mkdirs();
+            File out = new File(dir, "media_" + System.currentTimeMillis() + extension);
+            try (FileOutputStream fos = new FileOutputStream(out)) {
+                fos.write(bytes);
+            }
+            parsed.mediaPath = out.getAbsolutePath();
+            pruneMediaCache(dir, 30);
+            parsed.mediaBase64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
+            return !TextUtils.isEmpty(parsed.mediaBase64);
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     private static Bitmap decodeBitmapFromUri(Context context, Uri uri, int maxDim) {

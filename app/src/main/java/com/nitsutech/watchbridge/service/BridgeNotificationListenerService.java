@@ -333,6 +333,14 @@ public class BridgeNotificationListenerService extends NotificationListenerServi
                 Thread.currentThread().interrupt();
             }
             NotificationParser.tryAttachRecentWhatsAppMedia(this, parsed);
+            if (TextUtils.isEmpty(parsed.mediaBase64) && NotificationParser.isGifText(parsed.messageText)) {
+                try {
+                    Thread.sleep(850L);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+                NotificationParser.tryAttachRecentWhatsAppMedia(this, parsed);
+            }
         }
 
         ChatMessageEntity entity = new ChatMessageEntity();

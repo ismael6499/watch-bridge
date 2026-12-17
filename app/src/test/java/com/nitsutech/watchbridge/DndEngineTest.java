@@ -6,6 +6,7 @@ import com.nitsutech.watchbridge.data.PrefsManager;
 import com.nitsutech.watchbridge.data.SenderRuleEntity;
 import com.nitsutech.watchbridge.engine.DndEngine;
 import com.nitsutech.watchbridge.engine.ParsedMessage;
+import com.nitsutech.watchbridge.engine.RuleEvaluator;
 
 import org.junit.Test;
 
@@ -363,6 +364,27 @@ public class DndEngineTest {
                 null, null, null, null, false, 18, 0, 9, 0, true, true,
                 true, false, false, Collections.singletonList("Mama"), now);
         assertFalse(mama.silenceOnWatch);
+    }
+
+    @Test
+    public void senderRuleHapticOverridesAppAndVipDefaults() {
+        AppRuleEntity teams = appRule(AppDatabase.PKG_TEAMS, "Teams");
+        teams.hapticPattern = 0;
+
+        SenderRuleEntity followApp = new SenderRuleEntity();
+        followApp.hapticPattern = -1;
+        assertEquals(0, RuleEvaluator.resolveSenderHapticPattern(followApp, teams, false, false));
+        assertEquals(3, RuleEvaluator.resolveSenderHapticPattern(followApp, teams, true, false));
+
+        SenderRuleEntity customGroup = new SenderRuleEntity();
+        customGroup.hapticPattern = 4;
+        customGroup.customHapticPattern = "180, 150, 350";
+        assertEquals(4, RuleEvaluator.resolveSenderHapticPattern(customGroup, teams, false, false));
+        assertEquals("180, 150, 350", RuleEvaluator.resolveSenderCustomHaptic(customGroup, teams, false, false));
+        // Even if sender is VIP, explicit haptic on SenderRule is respected unless urgent keyword overrides
+        assertEquals(4, RuleEvaluator.resolveSenderHapticPattern(customGroup, teams, true, false));
+        assertEquals(3, RuleEvaluator.resolveSenderHapticPattern(customGroup, teams, true, true));
+        assertEquals("", RuleEvaluator.resolveSenderCustomHaptic(customGroup, teams, true, true));
     }
 
     @Test

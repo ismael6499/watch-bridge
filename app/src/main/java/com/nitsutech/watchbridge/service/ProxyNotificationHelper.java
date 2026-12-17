@@ -157,7 +157,11 @@ public class ProxyNotificationHelper {
                                     f
                             );
                             grantWearableUriPermission(context, contentUri);
-                            msgItem.setData("image/png", contentUri);
+                            String lowerPath = m.mediaPath.toLowerCase(java.util.Locale.ROOT);
+                            String mimeType = lowerPath.endsWith(".gif")
+                                    ? "image/gif"
+                                    : (lowerPath.endsWith(".webp") ? "image/webp" : "image/png");
+                            msgItem.setData(mimeType, contentUri);
                             latestMediaUri = contentUri;
                         } catch (Exception ignored) {
                         }

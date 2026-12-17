@@ -36,6 +36,10 @@ public class SenderRuleEntity {
     public int silentDaysMask = 127; // Bitmask (Calendar.DAY_OF_WEEK - 1): 127 = All 7 days
     public boolean silentAllowUrgent = true;
 
+    // -1 = Follow App Pattern, 0..3 = Built-in presets, 4 = Custom
+    public int hapticPattern = -1;
+    public String customHapticPattern = "";
+
     public SenderRuleEntity() {
     }
 }

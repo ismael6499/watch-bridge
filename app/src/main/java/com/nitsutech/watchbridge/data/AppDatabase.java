@@ -14,7 +14,7 @@ import java.util.concurrent.Executors;
 
 @Database(
         entities = {AppRuleEntity.class, SenderRuleEntity.class, ChatMessageEntity.class},
-        version = 9,
+        version = 10,
         exportSchema = false
 )
 public abstract class AppDatabase extends RoomDatabase {
@@ -101,6 +101,14 @@ public abstract class AppDatabase extends RoomDatabase {
         }
     };
 
+    private static final Migration MIGRATION_9_10 = new Migration(9, 10) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase db) {
+            db.execSQL("ALTER TABLE sender_rules ADD COLUMN hapticPattern INTEGER NOT NULL DEFAULT -1");
+            db.execSQL("ALTER TABLE sender_rules ADD COLUMN customHapticPattern TEXT DEFAULT ''");
+        }
+    };
+
     public static AppDatabase getInstance(Context context) {
         if (instance == null) {
             synchronized (AppDatabase.class) {
@@ -110,7 +118,7 @@ public abstract class AppDatabase extends RoomDatabase {
                                     AppDatabase.class,
                                     "watchbridge.db"
                             )
-                            .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                            .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                             .fallbackToDestructiveMigration()
                             .build();
                 }

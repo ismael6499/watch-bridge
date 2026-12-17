@@ -102,7 +102,12 @@ public class SenderRulesAdapter extends RecyclerView.Adapter<SenderRulesAdapter.
             }
         }
 
-        h.tvDetails.setText(appScope + " • " + chatType + " • " + action + " • " + ctx.getString(R.string.cooling_fmt, r.cooldownSec) + silentTag);
+        String hapticTag = "";
+        if (r.hapticPattern >= 0) {
+            hapticTag = " • 📳 " + formatHapticName(ctx, r.hapticPattern);
+        }
+
+        h.tvDetails.setText(appScope + " • " + chatType + " • " + action + " • " + ctx.getString(R.string.cooling_fmt, r.cooldownSec) + hapticTag + silentTag);
         h.itemView.setOnClickListener(v -> listener.onEditRule(r));
         h.itemView.setOnLongClickListener(v -> {
             listener.onTestRule(r);
@@ -116,6 +121,17 @@ public class SenderRulesAdapter extends RecyclerView.Adapter<SenderRulesAdapter.
     @Override
     public int getItemCount() {
         return items.size();
+    }
+
+    private static String formatHapticName(Context ctx, int pattern) {
+        switch (pattern) {
+            case 0: return ctx.getString(R.string.haptic_teams_double);
+            case 1: return ctx.getString(R.string.haptic_wa_long_short);
+            case 2: return ctx.getString(R.string.haptic_group_short);
+            case 3: return ctx.getString(R.string.haptic_urgent_wake);
+            case 4: return ctx.getString(R.string.haptic_custom);
+            default: return "";
+        }
     }
 
     static class VH extends RecyclerView.ViewHolder {

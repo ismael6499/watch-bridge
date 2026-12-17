@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.ImageDecoder;
 import android.os.Build;
 import android.text.TextUtils;
 import android.util.Base64;
@@ -20,6 +21,7 @@ import com.nitsutech.watchbridge.R;
 import com.nitsutech.watchbridge.receiver.WatchNotifActionReceiver;
 import com.nitsutech.watchbridge.ui.WearMainActivity;
 
+import java.nio.ByteBuffer;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -116,6 +118,9 @@ public class WatchNotifHelper {
             try {
                 byte[] b = Base64.decode(tick.mediaBase64, Base64.DEFAULT);
                 mediaBmp = BitmapFactory.decodeByteArray(b, 0, b.length);
+                if (mediaBmp == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    mediaBmp = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(b)));
+                }
             } catch (Exception ignored) {
             }
         }

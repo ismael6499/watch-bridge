@@ -74,8 +74,8 @@ public class RuleEvaluator {
             d.shouldBridge = true;
             d.shouldRepeat = allowRepeatNow && (matchedSender.actionMode == 0 || d.isVip || d.isUrgentKeyword);
             d.phoneSoundMode = matchedSender.phoneAlarmOverride ? 2 : appRule.phoneSoundMode;
-            d.hapticPattern = (d.isVip || d.isUrgentKeyword) ? 3 : appRule.hapticPattern;
-            d.customHapticPattern = (d.isVip || d.isUrgentKeyword) ? "" : (appRule.customHapticPattern != null ? appRule.customHapticPattern : "");
+            d.hapticPattern = resolveSenderHapticPattern(matchedSender, appRule, d.isVip, d.isUrgentKeyword);
+            d.customHapticPattern = resolveSenderCustomHaptic(matchedSender, appRule, d.isVip, d.isUrgentKeyword);
         } else {
             // 3. Priority 2: App-level & Chat-Type rule
             if (!appRule.enabled && !d.isUrgentKeyword) {
@@ -365,5 +365,23 @@ public class RuleEvaluator {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    public static int resolveSenderHapticPattern(SenderRuleEntity sender, AppRuleEntity app,
+                                                 boolean isVip, boolean isUrgentKeyword) {
+        if (isUrgentKeyword) return 3;
+        if (sender != null && sender.hapticPattern >= 0) return sender.hapticPattern;
+        if (isVip) return 3;
+        return app != null ? app.hapticPattern : 0;
+    }
+
+    public static String resolveSenderCustomHaptic(SenderRuleEntity sender, AppRuleEntity app,
+                                                   boolean isVip, boolean isUrgentKeyword) {
+        if (isUrgentKeyword) return "";
+        if (sender != null && sender.hapticPattern >= 0) {
+            return sender.hapticPattern == 4 && sender.customHapticPattern != null ? sender.customHapticPattern : "";
+        }
+        if (isVip) return "";
+        return (app != null && app.hapticPattern == 4 && app.customHapticPattern != null) ? app.customHapticPattern : "";
     }
 }
